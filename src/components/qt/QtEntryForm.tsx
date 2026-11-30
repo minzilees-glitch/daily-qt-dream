@@ -18,6 +18,7 @@ import {
   totalTrimmedLength,
   trimFields,
 } from "@/lib/qt-entry";
+import { scrollCaretAboveBottomChrome } from "@/lib/scroll-caret-into-view";
 import {
   getTextareaCaretMetrics,
   linedCaretHeight,
@@ -295,13 +296,44 @@ function readLinePx(el: HTMLTextAreaElement): number {
   return Number.isFinite(n) && n > 0 ? n : QT_LINE_FALLBACK_PX;
 }
 
+/** Nearest vertical scroller (home `.phone-scroll` / history sheet). */
+function nearestScrollParent(el: HTMLElement): HTMLElement | null {
+  const named = el.closest(".phone-scroll, .premium-history-sheet-scroll");
+  if (named instanceof HTMLElement) return named;
+  let node: HTMLElement | null = el.parentElement;
+  while (node) {
+    const style = getComputedStyle(node);
+    const oy = style.overflowY;
+    // Skip overflow-x:hidden + visible-y quirk (computes as auto on roots).
+    if (
+      (oy === "auto" || oy === "scroll" || oy === "overlay") &&
+      style.overflowX !== "hidden" &&
+      node.scrollHeight > node.clientHeight + 1
+    ) {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
 /** Grow one notebook line at a time; no inner scrollbar. */
 function syncAutoGrowHeight(el: HTMLTextAreaElement, minRows: number) {
   const line = readLinePx(el);
   const minH = minRows * line;
-  el.style.height = "0px";
+  const scroller = nearestScrollParent(el);
+  const beforeTop = scroller?.scrollTop ?? 0;
+  const beforeHeight = el.offsetHeight;
+  // `auto` then snap — avoids height:0; browser may clamp scrollTop while collapsed.
+  el.style.height = "auto";
   const needed = Math.max(minH, el.scrollHeight);
-  el.style.height = `${Math.ceil(needed / line) * line}px`;
+  const next = Math.ceil(needed / line) * line;
+  el.style.height = `${next}px`;
+  // Always re-apply anchored top — even when height unchanged — so a mid-measure
+  // clamp (height:auto) cannot leave the caret stranded under BottomNav.
+  if (scroller) {
+    scroller.scrollTop = beforeTop + Math.max(0, next - beforeHeight);
+  }
 }
 
 type CaretPaint = {
@@ -332,10 +364,11 @@ function Field({
   const ref = useRef<HTMLTextAreaElement>(null);
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
+  const rafPaintRef = useRef(0);
   const [focused, setFocused] = useState(false);
   const [caret, setCaret] = useState<CaretPaint | null>(null);
 
-  const paintCaret = () => {
+  const paintCaret = (scheduleFollowUp = true) => {
     const node = ref.current;
     if (!node || disabledRef.current || document.activeElement !== node) {
       setCaret(null);
@@ -359,29 +392,56 @@ function Field({
       height,
       tick: prev && prev.x === m.left && prev.y === y ? prev.tick : Date.now(),
     }));
+    // Use just-measured metrics (not the previous `.qt-lined-caret` DOM box).
+    // Clear the full notebook line so glyphs stay above BottomNav / keyboard.
+    scrollCaretAboveBottomChrome(node, m.top, m.lineHeight);
+    // Soft-wrap / auto-grow can settle one frame later — remeasure then.
+    if (scheduleFollowUp) {
+      cancelAnimationFrame(rafPaintRef.current);
+      rafPaintRef.current = requestAnimationFrame(() => {
+        paintCaret(false);
+      });
+    }
   };
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     syncAutoGrowHeight(el, minRows);
+    // After grow/wrap, re-assert caret clearance (paint effect also runs).
+    if (!disabled && document.activeElement === el) {
+      paintCaret();
+    }
 
-    const onResize = () => syncAutoGrowHeight(el, minRows);
+    const onResize = () => {
+      syncAutoGrowHeight(el, minRows);
+      if (!disabledRef.current && document.activeElement === el) {
+        paintCaret();
+      }
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [value, minRows]);
+  }, [value, minRows, disabled]);
 
   useLayoutEffect(() => {
     if (!focused || disabled) {
       setCaret(null);
+      cancelAnimationFrame(rafPaintRef.current);
       return;
     }
     paintCaret();
-    document.addEventListener("selectionchange", paintCaret);
-    window.addEventListener("resize", paintCaret);
+    const onSelectPaint = () => paintCaret();
+    document.addEventListener("selectionchange", onSelectPaint);
+    window.addEventListener("resize", onSelectPaint);
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", onSelectPaint);
+    vv?.addEventListener("scroll", onSelectPaint);
     return () => {
-      document.removeEventListener("selectionchange", paintCaret);
-      window.removeEventListener("resize", paintCaret);
+      cancelAnimationFrame(rafPaintRef.current);
+      document.removeEventListener("selectionchange", onSelectPaint);
+      window.removeEventListener("resize", onSelectPaint);
+      vv?.removeEventListener("resize", onSelectPaint);
+      vv?.removeEventListener("scroll", onSelectPaint);
     };
   }, [focused, disabled, value]);
 
@@ -399,9 +459,9 @@ function Field({
           onChange={(e) => onChange(e.target.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          onKeyUp={paintCaret}
-          onClick={paintCaret}
-          onSelect={paintCaret}
+          onKeyUp={() => paintCaret()}
+          onClick={() => paintCaret()}
+          onSelect={() => paintCaret()}
           rows={minRows}
           placeholder={placeholder}
           className="qt-lined-field w-full text-text-main placeholder:text-text-secondary/60 focus:outline-none focus:ring-0 disabled:opacity-60"
