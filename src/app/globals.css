@@ -679,6 +679,12 @@ a {
   overscroll-behavior-y: contain;
   /* Vertical finger pans scroll the page (incl. starting over controls). */
   touch-action: pan-y;
+  /*
+   * Floating BottomNav paints over the scrollport (home sheet pulls under it).
+   * Reserve that band for focus / caret scroll-into-view so active QT lines
+   * are not covered mid-form.
+   */
+  scroll-padding-bottom: calc(var(--nav-reserve) + var(--safe-bottom) + 1.25rem);
 }
 
 /*
@@ -1058,6 +1064,8 @@ html[data-sky-mode="밤모드"] .premium-qt-header .premium-cal-day-today {
   display: flex;
   flex-direction: column;
   background: #ffffff;
+  /* Air above sheet/nav seam for focused caret scroll-into-view. */
+  scroll-padding-bottom: 1.25rem;
 }
 
 /* Date + passage inside mint band. */
@@ -1077,7 +1085,8 @@ html[data-sky-mode="밤모드"] .premium-qt-header .premium-cal-day-today {
   margin-inline: 0;
   width: 100%;
   min-height: 0;
-  padding: 0 var(--space-page-x) 1.5rem;
+  /* Air so last-field caret can sit above the sheet/nav seam. */
+  padding: 0 var(--space-page-x) calc(1.5rem + 1.25rem);
   background: #ffffff !important;
   box-sizing: border-box;
   overflow: visible;
@@ -2100,13 +2109,15 @@ select.verify-field {
   filter: none !important;
 }
 
-/* Form body: solid white edge-to-edge; grows so sheet reaches screen bottom. */
+/* Form body: solid white edge-to-edge; grows so sheet reaches screen bottom.
+ * Extra bottom pad beyond nav-reserve so the last lined field can scroll the
+ * caret fully above the floating BottomNav (grow + wrap near viewport end). */
 .premium-home-qt {
   flex: 1 1 auto;
   margin-inline: 0;
   width: 100%;
   min-height: 0;
-  padding: 0 var(--space-page-x) calc(1.5rem + var(--nav-reserve) + var(--safe-bottom));
+  padding: 0 var(--space-page-x) calc(2.75rem + var(--nav-reserve) + var(--safe-bottom));
   background: #ffffff !important;
   box-sizing: border-box;
 }
