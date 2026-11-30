@@ -6,7 +6,9 @@
  * 임예진 순 includes 임예진 (순장) even though header count was 6 listed.
  * 김병준 순 (admin set) stays in mock `sun-roster` for app prefs.
  * Verify: **기타** 순 order = 미배정 → 새가족 → 어드민.
- * 어드민 joins **김병준 순** (g-01) with the six admins.
+ * 어드민 joins **김병준 순** (g-01) with the seven admins
+ * (배윤주 included 2026-11-30; role=admin; no separate title field —
+ * product badge is 「관리자」; preferred human title if ever shown: 교역자).
  * 미배정 / 새가족: free-text 본명 (no dropdown); 미배정 → exception,
  * 새가족 → verified member with no 순 yet (group_id null).
  */
@@ -55,6 +57,7 @@ export const DARAKBANGS: Darakbang[] = [
         "남사라",
         "강지은",
         "김성식",
+        "손지희",
       ]),
       sun("우경식 순", [
         "백진경",
@@ -193,6 +196,7 @@ export const DARAKBANGS: Darakbang[] = [
         "이찬주",
         "박예진",
         "이준호",
+        "김재훈",
       ]),
       sun("정현태 순", [
         "연은주",
@@ -250,6 +254,7 @@ export const DARAKBANGS: Darakbang[] = [
         "이지현",
         "김지혜",
         "남윤주",
+        "윤성제",
       ]),
       sun("한준희 순", [
         "이상혁",
@@ -283,6 +288,7 @@ export const DARAKBANGS: Darakbang[] = [
         "한민정",
         "임서연",
         "이유림",
+        "김다올",
       ]),
     ],
   },
@@ -317,6 +323,7 @@ export const DARAKBANGS: Darakbang[] = [
         "이효정",
         "임근우",
         "장제익",
+        "안상률",
       ]),
       sun("최진화 순", [
         "이민우",
@@ -355,6 +362,7 @@ export const DARAKBANGS: Darakbang[] = [
         "남하영",
         "서기문",
         "신희권",
+        "이홍경",
       ]),
       sun("구현정 순", [
         "이난희",
@@ -415,6 +423,7 @@ export const DARAKBANGS: Darakbang[] = [
         "최현경",
         "강민정",
         "김철호",
+        "배윤주",
       ]),
     ],
   },

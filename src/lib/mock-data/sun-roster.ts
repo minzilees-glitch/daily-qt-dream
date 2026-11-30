@@ -1,6 +1,7 @@
 /**
  * DQ-694: 순 roster seed from docs/sun-roster-2026-11-17.md (Minzi 2026-11-17).
- * - 김병준 순 pinned first: 6 members, all admin/다락방장; 순장 김병준.
+ * - 김병준 순 pinned first: 7 members, all role=admin; 순장 김병준.
+ *   (배윤주 2026-11-30: admin; preferred human title 교역자 if shown — app badge is 「관리자」.)
  * - Other 순: leader = person matching 순 name; members not admin.
  * - Note: roster uses 김송하 순 (prior list had 김승하).
  */
@@ -8,7 +9,7 @@
 export type RosterMember = {
   name: string;
   isLeader: boolean;
-  /** 다락방장 = admin. Only 김병준 순 is fully admin today. */
+  /** role=admin. Only 김병준 순 is fully admin today (verify path: 기타→어드민). */
   isAdmin: boolean;
 };
 
@@ -28,6 +29,7 @@ export const SUN_ROSTERS: SunRoster[] = [
       { name: "최현경", isLeader: false, isAdmin: true },
       { name: "강민정", isLeader: false, isAdmin: true },
       { name: "김철호", isLeader: false, isAdmin: true },
+      { name: "배윤주", isLeader: false, isAdmin: true },
     ],
   },
   {
@@ -55,6 +57,7 @@ export const SUN_ROSTERS: SunRoster[] = [
       { name: "이지현", isLeader: false, isAdmin: false },
       { name: "김지혜", isLeader: false, isAdmin: false },
       { name: "남윤주", isLeader: false, isAdmin: false },
+      { name: "윤성제", isLeader: false, isAdmin: false },
     ],
   },
   {
@@ -79,6 +82,7 @@ export const SUN_ROSTERS: SunRoster[] = [
       { name: "이찬주", isLeader: false, isAdmin: false },
       { name: "박예진", isLeader: false, isAdmin: false },
       { name: "이준호", isLeader: false, isAdmin: false },
+      { name: "김재훈", isLeader: false, isAdmin: false },
     ],
   },
   {
@@ -173,6 +177,7 @@ export const SUN_ROSTERS: SunRoster[] = [
       { name: "이효정", isLeader: false, isAdmin: false },
       { name: "임근우", isLeader: false, isAdmin: false },
       { name: "장제익", isLeader: false, isAdmin: false },
+      { name: "안상률", isLeader: false, isAdmin: false },
     ],
   },
   {
@@ -211,6 +216,7 @@ export const SUN_ROSTERS: SunRoster[] = [
       { name: "한민정", isLeader: false, isAdmin: false },
       { name: "임서연", isLeader: false, isAdmin: false },
       { name: "이유림", isLeader: false, isAdmin: false },
+      { name: "김다올", isLeader: false, isAdmin: false },
     ],
   },
   {
@@ -376,6 +382,7 @@ export const SUN_ROSTERS: SunRoster[] = [
       { name: "남하영", isLeader: false, isAdmin: false },
       { name: "서기문", isLeader: false, isAdmin: false },
       { name: "신희권", isLeader: false, isAdmin: false },
+      { name: "이홍경", isLeader: false, isAdmin: false },
     ],
   },
   {
@@ -401,6 +408,7 @@ export const SUN_ROSTERS: SunRoster[] = [
       { name: "남사라", isLeader: false, isAdmin: false },
       { name: "강지은", isLeader: false, isAdmin: false },
       { name: "김성식", isLeader: false, isAdmin: false },
+      { name: "손지희", isLeader: false, isAdmin: false },
     ],
   },
   {
