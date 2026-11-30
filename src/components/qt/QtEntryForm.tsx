@@ -381,6 +381,10 @@ function Field({
       setCaret(null);
       return;
     }
+    // Grow before measuring — selectionchange can fire before the value
+    // layout effect, and a short box + overflow:hidden clips wrapped text
+    // mid-word while the mirror caret jumps to the next (clipped) line.
+    syncAutoGrowHeight(node, minRows);
     const m = getTextareaCaretMetrics(node, start);
     // Normal-text caret height (not 1em, not full line box), centered on glyphs.
     // m.top is content-box top (after half-leading) — do not re-center in lineHeight.
@@ -394,6 +398,7 @@ function Field({
     }));
     // Use just-measured metrics (not the previous `.qt-lined-caret` DOM box).
     // Clear the full notebook line so glyphs stay above BottomNav / keyboard.
+    // Metrics must already be wrap-correct — a false next-line Y would over-scroll.
     scrollCaretAboveBottomChrome(node, m.top, m.lineHeight);
     // Soft-wrap / auto-grow can settle one frame later — remeasure then.
     if (scheduleFollowUp) {

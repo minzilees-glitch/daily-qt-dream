@@ -29,25 +29,50 @@ export function linedCaretY(
 }
 
 /**
- * Mirror-div caret metrics for a <textarea>.
- * Returns content-box top/left (after half-leading) plus fontSize / lineHeight
- * / contentHeight so callers can draw a stable caret centered on the glyphs.
- *
- * The marker span must stay **one line** (one char or ZWSP). Putting the entire
- * remainder in the span makes `offsetHeight` grow with trailing lines, so
- * linedCaretY drops the caret between rows when the selection is on an earlier
- * line.
+ * Soft trailing spaces through EOL behave differently in a textarea vs a
+ * `pre-wrap` mirror div: the div wraps them (and a following ZWSP) onto the
+ * next line, while the textarea keeps one line and does not grow scrollHeight.
+ * When the caret sits in that run, strip those spaces for the mirror prefix.
  */
-export function getTextareaCaretMetrics(
-  el: HTMLTextAreaElement,
+export function mirrorPrefixForTextarea(
+  value: string,
   position: number,
-): {
+  stripTrailingSoftSpaces: boolean,
+): { prefix: string; marker: string; suffix: string } {
+  let prefix = value.slice(0, position);
+  const ch = value.charAt(position);
+  let marker = ch && ch !== "\n" ? ch : "\u200b";
+  let suffix = ch
+    ? value.slice(position + (ch === "\n" ? 0 : 1))
+    : "";
+
+  if (stripTrailingSoftSpaces) {
+    const afterSameLine = value.slice(position).split("\n")[0] ?? "";
+    if (afterSameLine.trim() === "" && /[ \t]$/.test(prefix)) {
+      prefix = prefix.replace(/[ \t]+$/, "");
+      // Caret is in the trailing soft-space run — pin to end of real content.
+      marker = "\u200b";
+      suffix = "";
+    }
+  }
+
+  return { prefix, marker, suffix };
+}
+
+type CaretMetrics = {
   top: number;
   left: number;
   fontSize: number;
   lineHeight: number;
   contentHeight: number;
-} {
+};
+
+function measureMirrorCaret(
+  el: HTMLTextAreaElement,
+  value: string,
+  position: number,
+  stripTrailingSoftSpaces: boolean,
+): CaretMetrics {
   const style = getComputedStyle(el);
   const div = document.createElement("div");
   const span = document.createElement("span");
@@ -105,15 +130,18 @@ export function getTextareaCaretMetrics(
   div.style.border = "0";
   div.style.padding = style.padding;
 
-  const value = el.value;
-  div.textContent = value.slice(0, position);
+  const { prefix, marker, suffix } = mirrorPrefixForTextarea(
+    value,
+    position,
+    stripTrailingSoftSpaces,
+  );
+  div.textContent = prefix;
   // Single-line marker only — never the full remainder (multi-line offsetHeight
   // would shove linedCaretY between notebook rows).
-  const ch = value.charAt(position);
-  span.textContent = ch && ch !== "\n" ? ch : "\u200b";
+  span.textContent = marker;
   div.appendChild(span);
-  if (ch) {
-    div.appendChild(document.createTextNode(value.slice(position + (ch === "\n" ? 0 : 1))));
+  if (suffix) {
+    div.appendChild(document.createTextNode(suffix));
   }
   document.body.appendChild(div);
 
@@ -128,8 +156,8 @@ export function getTextareaCaretMetrics(
   // full line box — see linedCaretY. Prefer the marker's content height; if a
   // browser reports the line box (or anything taller), fall back to fontSize
   // so we do not double-count half-leading.
-  const top = span.offsetTop - el.scrollTop + el.clientTop;
-  const left = span.offsetLeft - el.scrollLeft + el.clientLeft;
+  let top = span.offsetTop - el.scrollTop + el.clientTop;
+  let left = span.offsetLeft - el.scrollLeft + el.clientLeft;
   const measured = span.offsetHeight || fontSize;
   // Multi-line or full line-box heights (≥ ~0.85×line) must not drive Y.
   const contentHeight =
@@ -137,5 +165,50 @@ export function getTextareaCaretMetrics(
 
   document.body.removeChild(div);
 
+  // Textarea clips overflowing soft trailing spaces (scrollWidth stays put).
+  // Keep the custom caret inside the content box so it does not sit past the
+  // edge or look like mid-word clipping.
+  const maxLeft = Math.max(0, el.clientWidth - 2);
+  if (left > maxLeft) left = maxLeft;
+  if (left < 0) left = 0;
+
   return { top, left, fontSize, lineHeight, contentHeight };
+}
+
+/**
+ * Mirror-div caret metrics for a <textarea>.
+ * Returns content-box top/left (after half-leading) plus fontSize / lineHeight
+ * / contentHeight so callers can draw a stable caret centered on the glyphs.
+ *
+ * The marker span must stay **one line** (one char or ZWSP). Putting the entire
+ * remainder in the span makes `offsetHeight` grow with trailing lines, so
+ * linedCaretY drops the caret between rows when the selection is on an earlier
+ * line.
+ *
+ * Soft trailing spaces: a `pre-wrap` mirror wraps them onto the next line, but
+ * the textarea does not (scrollHeight stays). When the mirror line is ahead of
+ * the textarea line count, remeasure with those spaces stripped so caret X/Y
+ * (and scroll-into-view) stay on the real end of the line.
+ */
+export function getTextareaCaretMetrics(
+  el: HTMLTextAreaElement,
+  position: number,
+): CaretMetrics {
+  const value = el.value;
+  let metrics = measureMirrorCaret(el, value, position, false);
+
+  const taLines = Math.max(
+    1,
+    Math.round(el.scrollHeight / metrics.lineHeight),
+  );
+  const mirrorLine = Math.max(
+    0,
+    Math.floor(metrics.top / metrics.lineHeight),
+  );
+
+  if (mirrorLine >= taLines) {
+    metrics = measureMirrorCaret(el, value, position, true);
+  }
+
+  return metrics;
 }
