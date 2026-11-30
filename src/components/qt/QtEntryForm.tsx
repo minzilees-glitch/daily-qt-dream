@@ -459,9 +459,9 @@ function Field({
           onChange={(e) => onChange(e.target.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          onKeyUp={paintCaret}
-          onClick={paintCaret}
-          onSelect={paintCaret}
+          onKeyUp={() => paintCaret()}
+          onClick={() => paintCaret()}
+          onSelect={() => paintCaret()}
           rows={minRows}
           placeholder={placeholder}
           className="qt-lined-field w-full text-text-main placeholder:text-text-secondary/60 focus:outline-none focus:ring-0 disabled:opacity-60"
