@@ -118,10 +118,10 @@ export default function AuthCallbackPage() {
 
   return (
     <PhoneShell>
-      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-white px-6 text-center">
+      <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-white px-6 text-center">
         <BrandMark size={64} className="mb-5 animate-soft-pulse" />
         <p className="type-body font-semibold text-text-main">{message}</p>
-      </div>
+      </main>
     </PhoneShell>
   );
 }

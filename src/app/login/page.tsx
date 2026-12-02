@@ -56,7 +56,7 @@ export default function LoginPage() {
 
   return (
     <PhoneShell scroll="page">
-      <div className="phone-scroll">
+      <main className="phone-scroll">
         <div className="relative flex min-h-full flex-col bg-white px-6 pb-[calc(2.5rem+var(--safe-bottom))] pt-[calc(3rem+var(--safe-top))]">
           {/* No opacity:0 entrance here — that delays LCP on the body copy. */}
           <div className="flex flex-1 flex-col items-center justify-center text-center">
@@ -113,7 +113,7 @@ export default function LoginPage() {
             </div>
           </div>
         </div>
-      </div>
+      </main>
     </PhoneShell>
   );
 }

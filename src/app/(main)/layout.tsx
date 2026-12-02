@@ -12,11 +12,11 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
   return (
     <PhoneShell>
       <AuthGate>
-        <div className="phone-scroll">
+        <main className="phone-scroll">
           <div className={hideNav ? "pb-[var(--space-section-pb)]" : "pb-[calc(72px+var(--safe-bottom))]"}>
             {children}
           </div>
-        </div>
+        </main>
         {!hideNav ? <BottomNav /> : null}
       </AuthGate>
     </PhoneShell>

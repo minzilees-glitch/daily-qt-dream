@@ -50,7 +50,8 @@ html {
   --ivory: #faf8f3;
   --white: var(--color-white);
   --text-main: #243746;
-  --text-secondary: #768896;
+  /* Darkened for WCAG AA ≥4.5:1 vs white (was #768896 ≈3.66:1) */
+  --text-secondary: #667788;
   /* 빛 icon yellows — both tones pin to palette #FBCC58 */
   --light-yellow: var(--color-yellow);
   --light-yellow-soft: var(--color-yellow);

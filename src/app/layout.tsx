@@ -24,7 +24,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
+  // No maximumScale — allow pinch zoom (WCAG / Lighthouse accessibility).
   viewportFit: "cover",
   themeColor: "#ffffff", /* --page-bg overall shell; headers keep --sky-mode-fill */
 };
