@@ -9,6 +9,12 @@
     "lint": "eslint",
     "backup:supabase": "bash scripts/backup-supabase.sh"
   },
+  "browserslist": [
+    "chrome 111",
+    "edge 111",
+    "firefox 111",
+    "safari 16.4"
+  ],
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",
     "lucide-react": "^1.66.0",

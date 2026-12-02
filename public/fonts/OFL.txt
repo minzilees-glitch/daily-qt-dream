@@ -1,0 +1,2 @@
+Pretendard Variable font files under pretendard-variable/ are SIL Open Font License 1.1.
+Source: https://github.com/orioncactus/pretendard (v1.3.9).

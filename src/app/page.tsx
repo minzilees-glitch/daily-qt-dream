@@ -22,7 +22,7 @@ export default function RootPage() {
   return (
     <PhoneShell>
       <div className="flex min-h-[70vh] items-center justify-center">
-        <BrandMark size={64} rounded={22} className="animate-soft-pulse" />
+        <BrandMark size={64} rounded={22} className="animate-soft-pulse" priority />
       </div>
     </PhoneShell>
   );

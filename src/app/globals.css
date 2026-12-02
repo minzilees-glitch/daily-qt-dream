@@ -222,8 +222,7 @@ html[data-sky-mode="밤모드"] {
   --color-skywalker-blue: var(--skywalker-blue);
   --color-skywalker-skin: var(--skywalker-skin);
   --font-sans:
-    "Pretendard", "Pretendard Variable", "Apple SD Gothic Neo", "Noto Sans KR",
-    sans-serif;
+    "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   /* Font-size utilities: text-caption, text-page, … */
   --text-nav: var(--fs-nav);
   --text-micro: var(--fs-micro);
@@ -466,8 +465,7 @@ body {
   background: var(--page-bg); /* #ffffff — overall shell; headers keep --sky-mode-fill */
   color: var(--text-main);
   font-family:
-    "Pretendard", "Pretendard Variable", "Apple SD Gothic Neo", "Noto Sans KR",
-    sans-serif;
+    "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   -webkit-font-smoothing: antialiased;
   /* App-wide: wrap on word boundaries (Korean); break only if a token overflows. */
   word-break: keep-all;

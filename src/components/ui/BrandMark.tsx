@@ -1,18 +1,21 @@
-/** Shared brand mark: Maeil QT Bible tile (sky art). */
+/** Shared brand mark: Maeil QT Bible tile (sky art). Optimized WebP @ 160px. */
 export function BrandMark({
   size = 80,
   className = "",
   /** Override corner radius; default uses `--radius-brand` (28px). */
   rounded,
+  /** Above-the-fold marks (login / splash) should set priority. */
+  priority = false,
 }: {
   size?: number;
   className?: string;
   rounded?: number | string;
+  priority?: boolean;
 }) {
   return (
-    // eslint-disable-next-line @next/next/no-img-element
+    // eslint-disable-next-line @next/next/no-img-element -- static 160px WebP; skip next/image srcset bloat
     <img
-      src="/icons/brand-maeil-qt.png"
+      src="/icons/brand-maeil-qt.webp"
       alt=""
       width={size}
       height={size}
@@ -24,6 +27,8 @@ export function BrandMark({
       }}
       aria-hidden
       draggable={false}
+      decoding={priority ? "sync" : "async"}
+      fetchPriority={priority ? "high" : "auto"}
     />
   );
 }
