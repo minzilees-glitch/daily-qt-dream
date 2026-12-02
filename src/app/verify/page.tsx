@@ -283,11 +283,11 @@ export default function CommunityVerifyPage() {
   if (!ready || !currentUser) {
     return (
       <PhoneShell scroll="page">
-        <div className="phone-scroll">
+        <main className="phone-scroll">
           <div className="flex min-h-full items-center justify-center bg-white">
             <BrandMark size={56} className="animate-soft-pulse" />
           </div>
-        </div>
+        </main>
       </PhoneShell>
     );
   }
@@ -299,7 +299,7 @@ export default function CommunityVerifyPage() {
         overflow:hidden + transform shell fails touch pan in some iOS/Kakao
         WebViews — shell page-scroll is the single scroller.
       */}
-      <div className="phone-scroll">
+      <main className="phone-scroll">
         <div className="relative flex min-h-full flex-col bg-white px-6 pb-[calc(2.5rem+var(--safe-bottom))] pt-[calc(2.5rem+var(--safe-top))]">
           <div className="mb-6 text-center">
             <BrandMark size={56} className="mx-auto mb-4" />
@@ -536,7 +536,7 @@ export default function CommunityVerifyPage() {
             다른 계정으로 로그인
           </button>
         </div>
-      </div>
+      </main>
 
       <ConfirmModal
         open={confirmOpen}
