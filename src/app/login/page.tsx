@@ -58,8 +58,9 @@ export default function LoginPage() {
     <PhoneShell scroll="page">
       <div className="phone-scroll">
         <div className="relative flex min-h-full flex-col bg-white px-6 pb-[calc(2.5rem+var(--safe-bottom))] pt-[calc(3rem+var(--safe-top))]">
-          <div className="animate-fade-up flex flex-1 flex-col items-center justify-center text-center">
-            <BrandMark size={80} className="mb-6" />
+          {/* No opacity:0 entrance here — that delays LCP on the body copy. */}
+          <div className="flex flex-1 flex-col items-center justify-center text-center">
+            <BrandMark size={80} className="mb-6" priority />
             <h1 className="type-display-xl text-text-main">드림 매일큐티</h1>
             <p className="type-body-lg mt-3 max-w-[17.5rem] text-text-main">
               매일의 Quiet Time을 기록하고,
