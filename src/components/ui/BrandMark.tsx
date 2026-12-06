@@ -1,4 +1,4 @@
-/** Shared brand mark: Maeil QT Bible tile (sky art). Optimized WebP @ 160px. */
+/** Shared brand mark: yellow sparkle on #7cbde8. Optimized WebP @ 160px. */
 export function BrandMark({
   size = 80,
   className = "",
