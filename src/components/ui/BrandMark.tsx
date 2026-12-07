@@ -1,8 +1,8 @@
-/** Shared brand mark: yellow sparkle on #FFFFFF. Optimized WebP @ 160px. */
+/** Shared brand mark: yellow sparkle on transparent bg. Optimized WebP @ 160px. */
 export function BrandMark({
   size = 80,
   className = "",
-  /** Override corner radius; default uses `--radius-brand` (28px). */
+  /** Override corner radius; unused for transparent sparkle (kept for call-site compat). */
   rounded,
   /** Above-the-fold marks (login / splash) should set priority. */
   priority = false,
@@ -19,14 +19,12 @@ export function BrandMark({
       alt=""
       width={size}
       height={size}
-      className={`shrink-0 object-cover shadow-none ${className}`}
+      className={`shrink-0 object-contain shadow-none ${className}`}
       style={{
         width: size,
         height: size,
-        borderRadius: rounded ?? "var(--radius-brand)",
-        /* White tile needs a hairline so it still reads on white page/splash bg */
-        border: "1px solid #e5eaf0",
-        boxSizing: "border-box",
+        // Keep radius prop harmless if a call site still passes it; transparent mark has no tile.
+        borderRadius: rounded ?? 0,
       }}
       aria-hidden
       draggable={false}
