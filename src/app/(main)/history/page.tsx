@@ -564,7 +564,7 @@ function HistoryPageInner({ initialDate }: { initialDate: string }) {
                 ) : editing ? (
                   <QtEntryForm
                     ref={formRef}
-                    key={`hist-edit-${selected}-${selectedEntry?.updatedAt ?? "new"}`}
+                    key={`hist-edit-${selected}`}
                     initial={selectedEntry}
                     editing
                     onDelete={() => setConfirmOpen(true)}
