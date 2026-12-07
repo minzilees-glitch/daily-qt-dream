@@ -1,4 +1,4 @@
-/** Shared brand mark: yellow sparkle on #7cbde8. Optimized WebP @ 160px. */
+/** Shared brand mark: yellow sparkle on #FFFFFF. Optimized WebP @ 160px. */
 export function BrandMark({
   size = 80,
   className = "",
@@ -24,6 +24,9 @@ export function BrandMark({
         width: size,
         height: size,
         borderRadius: rounded ?? "var(--radius-brand)",
+        /* White tile needs a hairline so it still reads on white page/splash bg */
+        border: "1px solid #e5eaf0",
+        boxSizing: "border-box",
       }}
       aria-hidden
       draggable={false}
