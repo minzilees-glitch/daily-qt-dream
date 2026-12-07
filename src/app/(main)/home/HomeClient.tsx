@@ -107,7 +107,7 @@ export function HomeClient() {
   const formBody = showCompose ? (
     <QtEntryForm
       ref={formRef}
-      key={`home-qt-${today}-${editing ? todayEntry?.updatedAt ?? "edit" : "new"}`}
+      key={`home-qt-${today}-${editing ? "edit" : "new"}`}
       initial={todayEntry}
       editing={editing && hasContent}
       onDelete={editing && hasContent ? () => setConfirmOpen(true) : undefined}

@@ -416,6 +416,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   /** Bootstrap Kakao / Supabase session on load (replaces local test login). */
   useEffect(() => {
     if (!supabaseEnabled) {
+      // Local mock (no NEXT_PUBLIC_SUPABASE_*): seed session u-001 must pass AuthGate.
+      setCommunityStatus("verified");
       setAuthBootstrapped(true);
       return;
     }
@@ -565,10 +567,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // DQ-691: flush leftover localStorage QT text → qt_entries.
-      // Only drop local rows that actually upserted; keep drafts on cloud failure.
+      // DQ-691: flush leftover localStorage QT text → qt_entries when local is newer.
+      // Never push a stale local draft over a newer cloud row (reload wipe / race).
+      // Keep local cache rows that match or lag remote — they are the offline fallback
+      // when a later fetch fails; prune only after a confirmed newer upsert.
       if (mine.ok) {
         const cur = getSnapshot().overrides;
+        const remoteByDate = new Map(
+          mine.data.map((e) => [e.date, e] as const),
+        );
         const localMine = (cur.reflections ?? []).filter(
           (r) => r.userId === sessionUserId,
         );
@@ -576,6 +583,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const flushed: QtEntry[] = [];
           const flushedDates = new Set<string>();
           for (const entry of localMine) {
+            const remote = remoteByDate.get(entry.date);
+            if (remote && remote.updatedAt >= entry.updatedAt) {
+              // Cloud already has this day at least as fresh — keep local as cache.
+              continue;
+            }
             const res = await upsertQtEntry(sessionUserId, entry.date, {
               meditation: entry.meditation,
               verse: entry.verse,
@@ -602,22 +614,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 loadedFor: sessionUserId,
               };
             });
-          }
-          if (flushedDates.size > 0) {
+            // Refresh local cache timestamps to the cloud row (do not drop — reload
+            // must still show text if the next fetch fails).
+            const snap = getSnapshot().overrides;
             writeOverrides({
-              ...getSnapshot().overrides,
-              reflections: (getSnapshot().overrides.reflections ?? []).filter(
-                (r) =>
-                  !(
-                    r.userId === sessionUserId && flushedDates.has(r.date)
-                  ),
-              ),
-              completions: (getSnapshot().overrides.completions ?? []).filter(
-                (c) =>
-                  !(
-                    c.userId === sessionUserId && flushedDates.has(c.date)
-                  ),
-              ),
+              ...snap,
+              reflections: (snap.reflections ?? []).map((r) => {
+                if (r.userId !== sessionUserId || !flushedDates.has(r.date)) {
+                  return r;
+                }
+                return flushed.find((f) => f.date === r.date) ?? r;
+              }),
             });
           }
         }
@@ -1086,12 +1093,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // Only same-day completion earns a light; past backfills save without count/burst.
       const onTime = date === todaySeoul();
       const earnsLight = onTime;
-      const prevNoLight = overrides.noLightKeys ?? [];
-      const nextNoLight = earnsLight
-        ? prevNoLight.filter((k) => k !== key)
-        : prevNoLight.includes(key)
-          ? prevNoLight
-          : [...prevNoLight, key];
+
+      /** Always read latest overrides — closure can be stale across await upsert. */
+      const persistLocalEntry = (cloudEntry?: QtEntry) => {
+        const snap = getSnapshot().overrides;
+        const prevNoLight = snap.noLightKeys ?? [];
+        const nextNoLight = earnsLight
+          ? prevNoLight.filter((k) => k !== key)
+          : prevNoLight.includes(key)
+            ? prevNoLight
+            : [...prevNoLight, key];
+        const saved = cloudEntry ?? entry;
+        return writeOverrides({
+          ...snap,
+          reflections: [
+            ...(snap.reflections ?? []).filter(
+              (r) => !(r.userId === sessionUserId && r.date === date),
+            ),
+            saved,
+          ],
+          completions: [
+            ...(snap.completions ?? []).filter(
+              (c) => !(c.userId === sessionUserId && c.date === date),
+            ),
+            { userId: sessionUserId, date, completed: true, earnsLight },
+          ],
+          noLightKeys: nextNoLight,
+        });
+      };
 
       if (supabaseEnabled) {
         let res: Awaited<ReturnType<typeof upsertQtEntry>>;
@@ -1101,41 +1130,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const detail =
             err instanceof Error ? err.message : "네트워크 오류";
           // Keep a local draft so revisit does not look empty after cloud failure.
-          writeOverrides({
-            ...overrides,
-            reflections: [
-              ...overrides.reflections.filter(
-                (r) => !(r.userId === sessionUserId && r.date === date),
-              ),
-              entry,
-            ],
-            completions: [
-              ...overrides.completions.filter(
-                (c) => !(c.userId === sessionUserId && c.date === date),
-              ),
-              { userId: sessionUserId, date, completed: true, earnsLight },
-            ],
-            noLightKeys: nextNoLight,
-          });
+          persistLocalEntry();
           return { ok: false, message: `저장 실패: ${detail}` };
         }
         if (!res.ok) {
-          writeOverrides({
-            ...overrides,
-            reflections: [
-              ...overrides.reflections.filter(
-                (r) => !(r.userId === sessionUserId && r.date === date),
-              ),
-              entry,
-            ],
-            completions: [
-              ...overrides.completions.filter(
-                (c) => !(c.userId === sessionUserId && c.date === date),
-              ),
-              { userId: sessionUserId, date, completed: true, earnsLight },
-            ],
-            noLightKeys: nextNoLight,
-          });
+          persistLocalEntry();
           return {
             ok: false,
             message: `저장 실패: ${res.error}. Supabase 마이그레이션·시드(u-001)를 확인하세요.`,
@@ -1166,9 +1165,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
             loadedFor: sessionUserId,
           };
         });
-        writeOverrides({ ...overrides, noLightKeys: nextNoLight });
+        // Mirror cloud row into localStorage so reload still shows text when
+        // fetch/RLS lags or fails (previous path only wrote noLightKeys).
+        const persisted = persistLocalEntry(res.data);
         setRemoteTick((t) => t + 1);
         if (!wasComplete && earnsLight) notifyEarned(date);
+        if (!persisted) {
+          return {
+            ok: true,
+            message:
+              "저장했어요. 이 기기 저장 공간이 부족해 다시 들어오면 클라우드에서 불러와요.",
+          };
+        }
         return {
           ok: true,
           message: earnsLight
@@ -1177,24 +1185,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       }
 
-      const nextReflections = [
-        ...overrides.reflections.filter(
-          (r) => !(r.userId === sessionUserId && r.date === date),
-        ),
-        entry,
-      ];
-      const nextCompletions = [
-        ...overrides.completions.filter(
-          (c) => !(c.userId === sessionUserId && c.date === date),
-        ),
-        { userId: sessionUserId, date, completed: true, earnsLight },
-      ];
-      writeOverrides({
-        ...overrides,
-        reflections: nextReflections,
-        completions: nextCompletions,
-        noLightKeys: nextNoLight,
-      });
+      const persisted = persistLocalEntry();
+      if (!persisted) {
+        return {
+          ok: false,
+          message:
+            "저장에 실패했어요. 브라우저 저장 공간이 부족할 수 있어요. 프로필 사진을 지운 뒤 다시 시도해 주세요.",
+        };
+      }
       if (!wasComplete && earnsLight) notifyEarned(date);
       return {
         ok: true,
@@ -1203,7 +1201,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           : "지난 큐티를 저장했어요. 빛은 모이지 않아요.",
       };
     },
-    [sessionUserId, overrides, supabaseEnabled, completionMap, notifyEarned],
+    [sessionUserId, supabaseEnabled, completionMap, notifyEarned],
   );
 
   const clearEntry = useCallback(
@@ -1216,7 +1214,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       const key = `${sessionUserId}|${date}`;
-      const nextNoLight = (overrides.noLightKeys ?? []).filter((k) => k !== key);
 
       if (supabaseEnabled) {
         const res = await deleteQtEntry(sessionUserId, date);
@@ -1238,38 +1235,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }));
         // Drop local drafts / stale completions so lights and calendar update
         // immediately (overrides overlay remote presence after delete).
+        const snap = getSnapshot().overrides;
         writeOverrides({
-          ...overrides,
-          reflections: overrides.reflections.filter(
+          ...snap,
+          reflections: (snap.reflections ?? []).filter(
             (r) => !(r.userId === sessionUserId && r.date === date),
           ),
-          completions: overrides.completions.filter(
+          completions: (snap.completions ?? []).filter(
             (c) => !(c.userId === sessionUserId && c.date === date),
           ),
-          noLightKeys: nextNoLight,
+          noLightKeys: (snap.noLightKeys ?? []).filter((k) => k !== key),
         });
         setRemoteTick((t) => t + 1);
         return { ok: true, message: "기록을 지우고 완료를 취소했습니다." };
       }
 
-      const nextReflections = overrides.reflections.filter(
-        (r) => !(r.userId === sessionUserId && r.date === date),
-      );
-      const nextCompletions = [
-        ...overrides.completions.filter(
-          (c) => !(c.userId === sessionUserId && c.date === date),
-        ),
-        { userId: sessionUserId, date, completed: false },
-      ];
+      const snap = getSnapshot().overrides;
       writeOverrides({
-        ...overrides,
-        reflections: nextReflections,
-        completions: nextCompletions,
-        noLightKeys: nextNoLight,
+        ...snap,
+        reflections: (snap.reflections ?? []).filter(
+          (r) => !(r.userId === sessionUserId && r.date === date),
+        ),
+        completions: [
+          ...(snap.completions ?? []).filter(
+            (c) => !(c.userId === sessionUserId && c.date === date),
+          ),
+          { userId: sessionUserId, date, completed: false },
+        ],
+        noLightKeys: (snap.noLightKeys ?? []).filter((k) => k !== key),
       });
       return { ok: true, message: "기록을 지우고 완료를 취소했습니다." };
     },
-    [sessionUserId, overrides, supabaseEnabled],
+    [sessionUserId, supabaseEnabled],
   );
 
   const assignUserGroup = useCallback(
@@ -1339,9 +1336,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
             return next;
           });
         }
-        const avatarMap = { ...(overrides.avatarMap ?? {}) };
+        const snap = getSnapshot().overrides;
+        const avatarMap = { ...(snap.avatarMap ?? {}) };
         delete avatarMap[sessionUserId];
-        writeOverrides({ ...overrides, avatarMap });
+        writeOverrides({ ...snap, avatarMap });
         return { ok: true, message: "프로필 사진을 삭제했어요." };
       }
 
@@ -1381,9 +1379,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!localDataUrl) {
           return { ok: false, message: "이미지 형식을 읽지 못했어요." };
         }
-        const avatarMap = { ...(overrides.avatarMap ?? {}) };
+        const snap = getSnapshot().overrides;
+        const avatarMap = { ...(snap.avatarMap ?? {}) };
         avatarMap[sessionUserId] = localDataUrl;
-        writeOverrides({ ...overrides, avatarMap });
+        const persisted = writeOverrides({ ...snap, avatarMap });
+        if (!persisted) {
+          return {
+            ok: false,
+            message:
+              "저장에 실패했어요. 브라우저 저장 공간이 부족할 수 있어요.",
+          };
+        }
         return { ok: true, message: "저장했어요." };
       }
 
@@ -1410,15 +1416,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { ok: false, message: res.error };
       }
 
+      const snap = getSnapshot().overrides;
       const avatarMap = stripDataUrlAvatars({
-        ...(overrides.avatarMap ?? {}),
+        ...(snap.avatarMap ?? {}),
         [sessionUserId]: res.data,
       });
-      writeOverrides({ ...overrides, avatarMap });
+      writeOverrides({ ...snap, avatarMap });
       setRemoteAvatars((prev) => ({ ...prev, [sessionUserId]: res.data }));
       return { ok: true, message: "프로필 사진을 저장했어요." };
     },
-    [overrides, sessionUserId, supabaseEnabled],
+    [sessionUserId, supabaseEnabled],
   );
 
   const setDisplayName = useCallback(
@@ -1434,9 +1441,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { ok: false, message: "닉네임은 40자 이내로 입력해 주세요." };
       }
 
-      const nameMap = { ...(overrides.nameMap ?? {}) };
+      const snap = getSnapshot().overrides;
+      const nameMap = { ...(snap.nameMap ?? {}) };
       nameMap[sessionUserId] = trimmed;
-      writeOverrides({ ...overrides, nameMap });
+      writeOverrides({ ...snap, nameMap });
 
       if (!supabaseEnabled) {
         return { ok: true, message: "닉네임을 저장했어요." };
@@ -1451,7 +1459,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       return { ok: true, message: "닉네임을 저장했어요." };
     },
-    [overrides, sessionUserId, supabaseEnabled],
+    [sessionUserId, supabaseEnabled],
   );
 
   const shareTextLayout = useMemo<ShareTextLayout>(() => {
@@ -1467,11 +1475,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { ok: false, message: "로그인이 필요해요." };
       }
       const next = parseShareTextLayout(layout);
+      const snap = getSnapshot().overrides;
       const shareTextLayoutMap = {
-        ...(overrides.shareTextLayoutMap ?? {}),
+        ...(snap.shareTextLayoutMap ?? {}),
         [sessionUserId]: next,
       };
-      writeOverrides({ ...overrides, shareTextLayoutMap });
+      writeOverrides({ ...snap, shareTextLayoutMap });
 
       if (!supabaseEnabled) {
         return { ok: true, message: "공유 형식을 저장했어요." };
@@ -1486,7 +1495,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       return { ok: true, message: "공유 형식을 저장했어요." };
     },
-    [overrides, sessionUserId, supabaseEnabled],
+    [sessionUserId, supabaseEnabled],
   );
 
   const value: AppState = {
