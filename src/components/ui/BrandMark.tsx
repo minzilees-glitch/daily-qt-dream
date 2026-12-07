@@ -1,8 +1,8 @@
-/** Shared brand mark: yellow sparkle on transparent bg. Optimized WebP @ 160px. */
+/** Shared brand mark: Maeil QT Bible tile (sky art). Optimized WebP @ 160px. */
 export function BrandMark({
   size = 80,
   className = "",
-  /** Override corner radius; unused for transparent sparkle (kept for call-site compat). */
+  /** Override corner radius; default uses `--radius-brand` (28px). */
   rounded,
   /** Above-the-fold marks (login / splash) should set priority. */
   priority = false,
@@ -19,12 +19,11 @@ export function BrandMark({
       alt=""
       width={size}
       height={size}
-      className={`shrink-0 object-contain shadow-none ${className}`}
+      className={`shrink-0 object-cover shadow-none ${className}`}
       style={{
         width: size,
         height: size,
-        // Keep radius prop harmless if a call site still passes it; transparent mark has no tile.
-        borderRadius: rounded ?? 0,
+        borderRadius: rounded ?? "var(--radius-brand)",
       }}
       aria-hidden
       draggable={false}
