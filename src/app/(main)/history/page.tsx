@@ -39,7 +39,9 @@ import {
   yearMonthOf,
 } from "@/lib/dates";
 import { useQtLeaveSaveExit } from "@/hooks/useQtLeaveSaveExit";
+import { useWrittenQtSwipe } from "@/hooks/useWrittenQtSwipe";
 import { buildCompletionSet, buildLightSet, userMonthStats } from "@/lib/stats";
+import { listWrittenQtDates } from "@/lib/written-qt-dates";
 
 function parseDateParam(raw: string | null): string | null {
   if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
@@ -50,6 +52,7 @@ function parseDateParam(raw: string | null): string | null {
 const HISTORY_MIN_YM = "2026-09";
 const HISTORY_MIN_DATE = "2026-09-01";
 const HISTORY_MAX_YM = "2027-12";
+const HISTORY_MAX_DATE = "2027-12-31";
 /** Sheet overlaps header so rounded corners sit on sky. */
 const SHEET_OVERLAP_PX = 20;
 /** Fallback week→month header delta until both modes are measured. */
@@ -294,14 +297,33 @@ function HistoryPageInner({ initialDate }: { initialDate: string }) {
     setDrop(target);
   };
 
-  const selectDate = (date: string) => {
+  const selectDate = useCallback((date: string) => {
     if (yearMonthOf(date) < HISTORY_MIN_YM) return;
     // Flush compose/edit draft to the previous day before switching.
     void formRef.current?.flush();
     setSelected(date);
     setEditing(false);
-    if (yearMonthOf(date) !== ym) setYm(yearMonthOf(date));
-  };
+    setYm((prev) => {
+      const next = yearMonthOf(date);
+      return next !== prev ? next : prev;
+    });
+  }, []);
+
+  /** All completed 큐티 dates (any month in calendar span) for sheet swipe. */
+  const writtenDates = useMemo(() => {
+    if (!currentUser) return [] as string[];
+    return listWrittenQtDates(completions, currentUser.id, {
+      minDate: HISTORY_MIN_DATE,
+      maxDate: HISTORY_MAX_DATE,
+    });
+  }, [completions, currentUser]);
+
+  const { trackRef, offsetX, draggingH, swipeHandlers } = useWrittenQtSwipe({
+    dates: writtenDates,
+    selected,
+    onSelect: selectDate,
+    enabled: Boolean(currentUser),
+  });
 
   const selectedEntry = currentUser
     ? getEntry(currentUser.id, selected)
@@ -485,99 +507,115 @@ function HistoryPageInner({ initialDate }: { initialDate: string }) {
         </div>
 
         <div
-          key={selected}
-          className="premium-content-crossfade premium-history-sheet-body"
+          className={`premium-history-sheet-body${
+            draggingH ? " is-h-swiping" : ""
+          }`}
+          {...swipeHandlers}
         >
-          <div className="premium-history-sheet-scroll">
-            <div className="premium-history-mint premium-history-mint--passage">
-              <div className="premium-history-passage pt-3">
-                <HomeDurannoPassage
-                  key={selected}
-                  reading={passageReading}
-                  label={passageLabel}
-                  embedded
-                  showLink={isToday}
-                  onEditBack={
-                    editing ? () => void exitEdit() : undefined
-                  }
-                  rangeTrailing={
-                    showEdit ? (
-                      <PassageEntryActions
-                        editActive={editing}
-                        onEdit={() => {
-                          if (editing) void exitEdit();
-                          else setEditing(true);
-                        }}
-                        onCopy={() => void onCopyShareText()}
-                      />
-                    ) : null
-                  }
-                />
-              </div>
-            </div>
-
-            <div className="premium-history-qt">
-              {future ? (
-                <div className="pt-[var(--space-stack-lg)]">
-                  {/* Same helper chrome as QtEntryForm 「큐티는 전체 합쳐…」. */}
-                  <p className="qt-validation-hint type-caption break-keep text-text-secondary">
-                    미래 날짜는 완료할 수 없습니다.
-                  </p>
-                </div>
-              ) : editing ? (
-                <QtEntryForm
-                  ref={formRef}
-                  key={`hist-edit-${selected}-${selectedEntry?.updatedAt ?? "new"}`}
-                  initial={selectedEntry}
-                  editing
-                  onDelete={() => setConfirmOpen(true)}
-                  onSave={async (fields, meta) => {
-                    const silent = meta?.reason === "autosave";
-                    try {
-                      const res = await saveEntry(selected, fields);
-                      if (!silent) showToast(res.message);
-                      else if (!res.ok) showToast(res.message);
-                      if (res.ok && !silent) setEditing(false);
-                    } catch (err) {
-                      const detail =
-                        err instanceof Error ? err.message : "알 수 없는 오류";
-                      showToast(`저장 실패: ${detail}`);
+          <div
+            ref={trackRef}
+            className={`premium-history-sheet-swipe-track${
+              draggingH ? " is-dragging" : ""
+            }`}
+            style={{
+              transform:
+                offsetX === 0 ? undefined : `translate3d(${offsetX}px, 0, 0)`,
+            }}
+          >
+            <div
+              key={selected}
+              className="premium-content-crossfade premium-history-sheet-scroll"
+            >
+              <div className="premium-history-mint premium-history-mint--passage">
+                <div className="premium-history-passage pt-3">
+                  <HomeDurannoPassage
+                    key={selected}
+                    reading={passageReading}
+                    label={passageLabel}
+                    embedded
+                    showLink={isToday}
+                    onEditBack={
+                      editing ? () => void exitEdit() : undefined
                     }
-                  }}
-                />
-              ) : hasContent ? (
-                <div className="space-y-[var(--space-stack-lg)]">
-                  <DayEntryView entry={selectedEntry} />
-                  <QtShareActions
-                    getShareText={getShareText}
-                    onShared={onShared}
-                    onError={(message) => showToast(message)}
+                    rangeTrailing={
+                      showEdit ? (
+                        <PassageEntryActions
+                          editActive={editing}
+                          onEdit={() => {
+                            if (editing) void exitEdit();
+                            else setEditing(true);
+                          }}
+                          onCopy={() => void onCopyShareText()}
+                        />
+                      ) : null
+                    }
                   />
                 </div>
-              ) : (
-                <QtEntryForm
-                  ref={formRef}
-                  key={`hist-new-${selected}`}
-                  initial={selectedEntry ?? null}
-                  helperNotice={
-                    past && !hasContent
-                      ? "지난 큐티완료는 빛을 획득할 수 없습니다. 그러나 지난 큐티는 당신의 마음에 남습니다."
-                      : null
-                  }
-                  onSave={async (fields, meta) => {
-                    const silent = meta?.reason === "autosave";
-                    try {
-                      const res = await saveEntry(selected, fields);
-                      if (!silent) showToast(res.message);
-                      else if (!res.ok) showToast(res.message);
-                    } catch (err) {
-                      const detail =
-                        err instanceof Error ? err.message : "알 수 없는 오류";
-                      showToast(`저장 실패: ${detail}`);
+              </div>
+
+              <div className="premium-history-qt">
+                {future ? (
+                  <div className="pt-[var(--space-stack-lg)]">
+                    {/* Same helper chrome as QtEntryForm 「큐티는 전체 합쳐…」. */}
+                    <p className="qt-validation-hint type-caption break-keep text-text-secondary">
+                      미래 날짜는 완료할 수 없습니다.
+                    </p>
+                  </div>
+                ) : editing ? (
+                  <QtEntryForm
+                    ref={formRef}
+                    key={`hist-edit-${selected}-${selectedEntry?.updatedAt ?? "new"}`}
+                    initial={selectedEntry}
+                    editing
+                    onDelete={() => setConfirmOpen(true)}
+                    onSave={async (fields, meta) => {
+                      const silent = meta?.reason === "autosave";
+                      try {
+                        const res = await saveEntry(selected, fields);
+                        if (!silent) showToast(res.message);
+                        else if (!res.ok) showToast(res.message);
+                        if (res.ok && !silent) setEditing(false);
+                      } catch (err) {
+                        const detail =
+                          err instanceof Error ? err.message : "알 수 없는 오류";
+                        showToast(`저장 실패: ${detail}`);
+                      }
+                    }}
+                  />
+                ) : hasContent ? (
+                  <div className="space-y-[var(--space-stack-lg)]">
+                    <DayEntryView entry={selectedEntry} />
+                    <QtShareActions
+                      getShareText={getShareText}
+                      onShared={onShared}
+                      onError={(message) => showToast(message)}
+                    />
+                  </div>
+                ) : (
+                  <QtEntryForm
+                    ref={formRef}
+                    key={`hist-new-${selected}`}
+                    initial={selectedEntry ?? null}
+                    helperNotice={
+                      past && !hasContent
+                        ? "지난 큐티완료는 빛을 획득할 수 없습니다. 그러나 지난 큐티는 당신의 마음에 남습니다."
+                        : null
                     }
-                  }}
-                />
-              )}
+                    onSave={async (fields, meta) => {
+                      const silent = meta?.reason === "autosave";
+                      try {
+                        const res = await saveEntry(selected, fields);
+                        if (!silent) showToast(res.message);
+                        else if (!res.ok) showToast(res.message);
+                      } catch (err) {
+                        const detail =
+                          err instanceof Error ? err.message : "알 수 없는 오류";
+                        showToast(`저장 실패: ${detail}`);
+                      }
+                    }}
+                  />
+                )}
+              </div>
             </div>
           </div>
         </div>

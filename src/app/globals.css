@@ -1041,7 +1041,6 @@ html[data-sky-mode="밤모드"] .premium-qt-header .premium-cal-day-today {
   flex: 0 0 auto;
 }
 
-.premium-qt-sheet.premium-qt-sheet--history > .premium-content-crossfade,
 .premium-history-sheet-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -1050,9 +1049,32 @@ html[data-sky-mode="밤모드"] .premium-qt-header .premium-cal-day-today {
   overflow: hidden;
   /* White fill under 말씀 — future / completed / short content stay white. */
   background: #ffffff;
+  touch-action: pan-y;
+}
+
+.premium-history-sheet-body.is-h-swiping {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Horizontal swipe track: fills body; live translate for rubber-band. */
+.premium-history-sheet-swipe-track {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  will-change: transform;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.premium-history-sheet-swipe-track.is-dragging {
+  transition: none;
 }
 
 /* Single drawer scroller: 말씀 header + QT body travel together. */
+.premium-qt-sheet.premium-qt-sheet--history .premium-content-crossfade.premium-history-sheet-scroll,
 .premium-history-sheet-scroll {
   flex: 1 1 auto;
   min-height: 0;
