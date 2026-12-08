@@ -226,18 +226,139 @@ type FullUpsertRow = {
   updated_at: string;
 };
 
+export type QtUpsertOptions = {
+  /**
+   * Last known cloud `updated_at` for this day.
+   * - `null`: create — remote row must not exist yet.
+   * - `string`: update — remote must still match this timestamp (no newer write).
+   * - omit: legacy last-write-wins (avoid for interactive saves).
+   */
+  baseUpdatedAt?: string | null;
+};
+
+export type QtUpsertResult =
+  | { ok: true; data: QtEntry }
+  | {
+      ok: false;
+      error: string;
+      /** Remote is newer, or row was deleted / created against expectation. */
+      conflict?: boolean;
+      /** Winning remote row when present; null when remotely deleted. */
+      remote?: QtEntry | null;
+    };
+
+/** One QT journal row for the owner (or null when missing). */
+export async function fetchQtEntry(
+  userId: string,
+  date: string,
+): Promise<QtRepoResult<QtEntry | null>> {
+  const sb = getSupabaseBrowser();
+  if (!sb) return { ok: false, error: "Supabase not configured" };
+
+  const selectFull = () =>
+    sb
+      .from("qt_entries")
+      .select(ENTRY_SELECT_FULL)
+      .eq("user_id", userId)
+      .eq("entry_date", date)
+      .maybeSingle();
+
+  const selectLegacy = () =>
+    sb
+      .from("qt_entries")
+      .select(ENTRY_SELECT_LEGACY)
+      .eq("user_id", userId)
+      .eq("entry_date", date)
+      .maybeSingle();
+
+  if (qtSchemaMode === "legacy") {
+    const cached = await selectLegacy();
+    if (cached.error) return { ok: false, error: cached.error.message };
+    return {
+      ok: true,
+      data: cached.data ? mapEntry(cached.data as EntryRow) : null,
+    };
+  }
+
+  if (qtSchemaMode === "full") {
+    const cached = await selectFull();
+    if (cached.error) return { ok: false, error: cached.error.message };
+    return {
+      ok: true,
+      data: cached.data ? mapEntry(cached.data as EntryRow) : null,
+    };
+  }
+
+  const first = await selectFull();
+  if (!first.error) {
+    qtSchemaMode = "full";
+    return {
+      ok: true,
+      data: first.data ? mapEntry(first.data as EntryRow) : null,
+    };
+  }
+  if (!isMissingDecisionObedienceError(first.error)) {
+    return { ok: false, error: first.error.message };
+  }
+
+  const second = await selectLegacy();
+  if (second.error) return { ok: false, error: second.error.message };
+  qtSchemaMode = "legacy";
+  return {
+    ok: true,
+    data: second.data ? mapEntry(second.data as EntryRow) : null,
+  };
+}
+
 /**
  * Persist QT text to Postgres `qt_entries` (not Storage).
  * Columns: meditation, verse, decision_obedience, prayer.
  * Falls back to legacy columns when decision_obedience is missing on prod.
+ * When `baseUpdatedAt` is passed, refuses to overwrite a newer (or unexpected) remote row.
  */
 export async function upsertQtEntry(
   userId: string,
   date: string,
   fields: QtEntryFields,
-): Promise<QtRepoResult<QtEntry>> {
+  opts?: QtUpsertOptions,
+): Promise<QtUpsertResult> {
   const sb = getSupabaseBrowser();
   if (!sb) return { ok: false, error: "Supabase not configured" };
+
+  if (opts && "baseUpdatedAt" in opts) {
+    const current = await fetchQtEntry(userId, date);
+    if (!current.ok) return { ok: false, error: current.error };
+    const remote = current.data;
+    const base = opts.baseUpdatedAt;
+
+    if (remote) {
+      if (base === null) {
+        return {
+          ok: false,
+          conflict: true,
+          remote,
+          error:
+            "다른 기기에서 이미 저장된 기록이 있어요. 최신 내용을 불러왔어요.",
+        };
+      }
+      if (base != null && remote.updatedAt > base) {
+        return {
+          ok: false,
+          conflict: true,
+          remote,
+          error:
+            "다른 기기에서 더 최근에 수정했어요. 최신 내용을 불러왔어요.",
+        };
+      }
+    } else if (base != null) {
+      return {
+        ok: false,
+        conflict: true,
+        remote: null,
+        error: "다른 기기에서 이 날의 기록을 삭제했어요.",
+      };
+    }
+  }
 
   const updatedAt = new Date().toISOString();
   const fullRow: FullUpsertRow = {
