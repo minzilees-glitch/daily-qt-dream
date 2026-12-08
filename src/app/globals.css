@@ -485,22 +485,22 @@ a {
 }
 
 /*
- * Brand sky text highlight — Phase 1 formula restored.
- * --sky is brand chrome #5FBCFC; soft wash + readable ink.
+ * Soft mint text highlight (Minzi: sky read as too blue → mint).
+ * Wash #C8F2E4; ink --text-main for contrast.
  * Form controls need their own ::selection (Chromium/WebKit).
  * 밤모드 keeps the same wash: page body stays light; ink stays readable on dark chrome.
  */
 ::selection,
 input::selection,
 textarea::selection {
-  background: color-mix(in srgb, var(--sky) 35%, white);
+  background: #c8f2e4;
   color: var(--text-main);
 }
 
 ::-moz-selection,
 input::-moz-selection,
 textarea::-moz-selection {
-  background: color-mix(in srgb, var(--sky) 35%, white);
+  background: #c8f2e4;
   color: var(--text-main);
 }
 
