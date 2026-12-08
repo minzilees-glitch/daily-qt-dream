@@ -484,8 +484,24 @@ a {
   text-decoration: none;
 }
 
-::selection {
+/*
+ * Brand sky text highlight — Phase 1 formula restored.
+ * --sky is brand chrome #5FBCFC; soft wash + readable ink.
+ * Form controls need their own ::selection (Chromium/WebKit).
+ * 밤모드 keeps the same wash: page body stays light; ink stays readable on dark chrome.
+ */
+::selection,
+input::selection,
+textarea::selection {
   background: color-mix(in srgb, var(--sky) 35%, white);
+  color: var(--text-main);
+}
+
+::-moz-selection,
+input::-moz-selection,
+textarea::-moz-selection {
+  background: color-mix(in srgb, var(--sky) 35%, white);
+  color: var(--text-main);
 }
 
 @keyframes fade-up {
