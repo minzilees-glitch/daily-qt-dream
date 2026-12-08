@@ -67,6 +67,7 @@ import {
   fetchUserQtEntries,
   isSupabaseConfigured,
   upsertQtEntry,
+  type QtUpsertResult,
 } from "@/lib/supabase/qt-repo";
 import type { User as AuthUser } from "@supabase/supabase-js";
 
@@ -161,6 +162,13 @@ interface Overrides {
    * Keys: `userId|YYYY-MM-DD`. Persists for both local + Supabase saves.
    */
   noLightKeys?: string[];
+  /**
+   * QT days waiting for a successful cloud upsert.
+   * Keys: `userId|YYYY-MM-DD`.
+   * `baseUpdatedAt` is the last known cloud timestamp when the edit started
+   * (`null` = never synced / new row). Prevents delete-resurrection flushes.
+   */
+  pendingSync?: Record<string, { baseUpdatedAt: string | null }>;
 }
 
 const emptyOverrides = (): Overrides => ({
@@ -173,7 +181,197 @@ const emptyOverrides = (): Overrides => ({
   nameMap: {},
   shareTextLayoutMap: {},
   noLightKeys: [],
+  pendingSync: {},
 });
+
+function qtOverrideKey(userId: string, date: string): string {
+  return `${userId}|${date}`;
+}
+
+/** Drop one user's QT / profile local cache (logout / shared device). */
+function stripUserLocalData(overrides: Overrides, userId: string): Overrides {
+  const pendingSync = { ...(overrides.pendingSync ?? {}) };
+  for (const key of Object.keys(pendingSync)) {
+    if (key.startsWith(`${userId}|`)) delete pendingSync[key];
+  }
+  const nameMap = { ...(overrides.nameMap ?? {}) };
+  delete nameMap[userId];
+  const avatarMap = { ...(overrides.avatarMap ?? {}) };
+  delete avatarMap[userId];
+  const shareTextLayoutMap = { ...(overrides.shareTextLayoutMap ?? {}) };
+  delete shareTextLayoutMap[userId];
+  const userGroupMap = { ...(overrides.userGroupMap ?? {}) };
+  delete userGroupMap[userId];
+  return {
+    ...overrides,
+    reflections: (overrides.reflections ?? []).filter((r) => r.userId !== userId),
+    completions: (overrides.completions ?? []).filter((c) => c.userId !== userId),
+    noLightKeys: (overrides.noLightKeys ?? []).filter(
+      (k) => !k.startsWith(`${userId}|`),
+    ),
+    nameMap,
+    avatarMap,
+    shareTextLayoutMap,
+    userGroupMap,
+    pendingSync,
+  };
+}
+
+type PendingFlushResult = {
+  flushed: QtEntry[];
+  prunedDates: string[];
+  adopted: QtEntry[];
+};
+
+/**
+ * Push pending (or legacy newer-than-remote) local QT rows; prune stale mirrors
+ * when cloud has no row and the day is not pending (remote delete wins).
+ */
+async function flushLocalQtToCloud(
+  userId: string,
+  remoteRows: QtEntry[],
+): Promise<PendingFlushResult> {
+  const snap = getSnapshot().overrides;
+  const pendingSync = { ...(snap.pendingSync ?? {}) };
+  const remoteByDate = new Map(remoteRows.map((e) => [e.date, e] as const));
+  let reflections = [...(snap.reflections ?? [])];
+  let completions = [...(snap.completions ?? [])];
+  let noLightKeys = [...(snap.noLightKeys ?? [])];
+  const flushed: QtEntry[] = [];
+  const prunedDates: string[] = [];
+  const adopted: QtEntry[] = [];
+  let dirty = false;
+
+  const dropLocalDay = (date: string) => {
+    const key = qtOverrideKey(userId, date);
+    reflections = reflections.filter(
+      (r) => !(r.userId === userId && r.date === date),
+    );
+    completions = completions.filter(
+      (c) => !(c.userId === userId && c.date === date),
+    );
+    noLightKeys = noLightKeys.filter((k) => k !== key);
+    if (pendingSync[key]) {
+      delete pendingSync[key];
+    }
+    prunedDates.push(date);
+    dirty = true;
+  };
+
+  const replaceLocalDay = (entry: QtEntry) => {
+    reflections = [
+      ...reflections.filter(
+        (r) => !(r.userId === userId && r.date === entry.date),
+      ),
+      entry,
+    ];
+    dirty = true;
+  };
+
+  const localMine = reflections.filter((r) => r.userId === userId);
+  const dates = new Set<string>([
+    ...localMine.map((e) => e.date),
+    ...Object.keys(pendingSync)
+      .filter((k) => k.startsWith(`${userId}|`))
+      .map((k) => k.slice(userId.length + 1)),
+  ]);
+
+  for (const date of dates) {
+    const key = qtOverrideKey(userId, date);
+    const entry = reflections.find(
+      (r) => r.userId === userId && r.date === date,
+    );
+    const remote = remoteByDate.get(date);
+    const pend = pendingSync[key];
+
+    if (!entry || !entryHasQtContent(entry)) {
+      if (pend) {
+        delete pendingSync[key];
+        dirty = true;
+      }
+      if (entry && !entryHasQtContent(entry) && !remote) {
+        dropLocalDay(date);
+      }
+      continue;
+    }
+
+    // Stale mirror after remote delete: not pending → drop, never resurrect.
+    if (!remote && !pend) {
+      dropLocalDay(date);
+      continue;
+    }
+
+    // Legacy unsynced mirror (pre-pendingSync): treat as pending edit on remote.
+    let baseUpdatedAt: string | null | undefined = pend?.baseUpdatedAt;
+    if (pend == null) {
+      if (remote && entry.updatedAt > remote.updatedAt) {
+        baseUpdatedAt = remote.updatedAt;
+      } else {
+        continue;
+      }
+    }
+
+    const fields = {
+      meditation: entry.meditation,
+      verse: entry.verse,
+      decisionObedience: entry.decisionObedience,
+      prayer: entry.prayer,
+    };
+    let res: QtUpsertResult;
+    try {
+      res = await upsertQtEntry(userId, date, fields, { baseUpdatedAt });
+    } catch {
+      // Keep pending for online retry.
+      if (!pend && baseUpdatedAt !== undefined) {
+        pendingSync[key] = { baseUpdatedAt: baseUpdatedAt ?? null };
+        dirty = true;
+      }
+      continue;
+    }
+
+    if (res.ok) {
+      flushed.push(res.data);
+      replaceLocalDay(res.data);
+      if (pendingSync[key]) {
+        delete pendingSync[key];
+        dirty = true;
+      }
+      continue;
+    }
+
+    if (res.conflict) {
+      if (res.remote) {
+        adopted.push(res.remote);
+        replaceLocalDay(res.remote);
+      } else {
+        dropLocalDay(date);
+      }
+      if (pendingSync[key]) {
+        delete pendingSync[key];
+        dirty = true;
+      }
+      continue;
+    }
+
+    // Soft cloud failure — ensure pending so online / next hydrate retries.
+    if (!pend) {
+      pendingSync[key] = { baseUpdatedAt: baseUpdatedAt ?? null };
+      dirty = true;
+    }
+  }
+
+  if (dirty || flushed.length > 0 || adopted.length > 0) {
+    writeOverrides({
+      ...getSnapshot().overrides,
+      reflections,
+      completions,
+      noLightKeys,
+      pendingSync,
+    });
+  }
+
+  return { flushed, prunedDates, adopted };
+}
 
 type StoreSnapshot = {
   sessionUserId: string | null;
@@ -567,66 +765,63 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // DQ-691: flush leftover localStorage QT text → qt_entries when local is newer.
-      // Never push a stale local draft over a newer cloud row (reload wipe / race).
-      // Keep local cache rows that match or lag remote — they are the offline fallback
-      // when a later fetch fails; prune only after a confirmed newer upsert.
+      // Pending / legacy-newer local → cloud; prune non-pending mirrors when
+      // remote row is gone (blocks delete-resurrection across devices).
       if (mine.ok) {
-        const cur = getSnapshot().overrides;
-        const remoteByDate = new Map(
-          mine.data.map((e) => [e.date, e] as const),
-        );
-        const localMine = (cur.reflections ?? []).filter(
-          (r) => r.userId === sessionUserId,
-        );
-        if (localMine.length > 0) {
-          const flushed: QtEntry[] = [];
-          const flushedDates = new Set<string>();
-          for (const entry of localMine) {
-            const remote = remoteByDate.get(entry.date);
-            if (remote && remote.updatedAt >= entry.updatedAt) {
-              // Cloud already has this day at least as fresh — keep local as cache.
-              continue;
+        const sync = await flushLocalQtToCloud(sessionUserId, mine.data);
+        if (!cancelled && (sync.flushed.length > 0 || sync.adopted.length > 0)) {
+          setRemoteQt((prev) => {
+            const map = new Map<string, QtEntry>();
+            for (const e of prev.myEntries) {
+              map.set(`${e.userId}|${e.date}`, e);
             }
-            const res = await upsertQtEntry(sessionUserId, entry.date, {
-              meditation: entry.meditation,
-              verse: entry.verse,
-              decisionObedience: entry.decisionObedience,
-              prayer: entry.prayer,
-            });
-            if (res.ok) {
-              flushed.push(res.data);
-              flushedDates.add(entry.date);
+            for (const date of sync.prunedDates) {
+              map.delete(`${sessionUserId}|${date}`);
             }
-          }
-          if (!cancelled && flushed.length > 0) {
-            setRemoteQt((prev) => {
-              const map = new Map<string, QtEntry>();
-              for (const e of prev.myEntries) {
-                map.set(`${e.userId}|${e.date}`, e);
-              }
-              for (const e of flushed) {
-                map.set(`${e.userId}|${e.date}`, e);
-              }
-              return {
-                ...prev,
-                myEntries: [...map.values()],
-                loadedFor: sessionUserId,
-              };
-            });
-            // Refresh local cache timestamps to the cloud row (do not drop — reload
-            // must still show text if the next fetch fails).
-            const snap = getSnapshot().overrides;
-            writeOverrides({
-              ...snap,
-              reflections: (snap.reflections ?? []).map((r) => {
-                if (r.userId !== sessionUserId || !flushedDates.has(r.date)) {
-                  return r;
-                }
-                return flushed.find((f) => f.date === r.date) ?? r;
-              }),
-            });
-          }
+            for (const e of [...sync.flushed, ...sync.adopted]) {
+              map.set(`${e.userId}|${e.date}`, e);
+            }
+            return {
+              ...prev,
+              myEntries: [...map.values()],
+              presence: [
+                ...prev.presence.filter(
+                  (c) =>
+                    !(
+                      c.userId === sessionUserId &&
+                      sync.prunedDates.includes(c.date)
+                    ),
+                ),
+                ...[...sync.flushed, ...sync.adopted]
+                  .filter((e) => entryHasQtContent(e))
+                  .map((e) => ({
+                    userId: e.userId,
+                    date: e.date,
+                    completed: true as const,
+                  })),
+              ],
+              loadedFor: sessionUserId,
+            };
+          });
+        } else if (!cancelled && sync.prunedDates.length > 0) {
+          setRemoteQt((prev) => ({
+            ...prev,
+            myEntries: prev.myEntries.filter(
+              (e) =>
+                !(
+                  e.userId === sessionUserId &&
+                  sync.prunedDates.includes(e.date)
+                ),
+            ),
+            presence: prev.presence.filter(
+              (c) =>
+                !(
+                  c.userId === sessionUserId &&
+                  sync.prunedDates.includes(c.date)
+                ),
+            ),
+            loadedFor: sessionUserId,
+          }));
         }
       }
 
@@ -662,6 +857,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
+  }, [supabaseEnabled, sessionUserId]);
+
+  /** Retry pending cloud upserts when the network returns (no full remount needed). */
+  useEffect(() => {
+    if (!supabaseEnabled || !sessionUserId) return;
+    const onOnline = () => {
+      void (async () => {
+        const mine = await fetchUserQtEntries(sessionUserId);
+        if (!mine.ok) return;
+        const sync = await flushLocalQtToCloud(sessionUserId, mine.data);
+        if (sync.flushed.length === 0 && sync.adopted.length === 0 && sync.prunedDates.length === 0) {
+          return;
+        }
+        setRemoteQt((prev) => {
+          const map = new Map<string, QtEntry>();
+          for (const e of prev.myEntries) {
+            map.set(`${e.userId}|${e.date}`, e);
+          }
+          for (const date of sync.prunedDates) {
+            map.delete(`${sessionUserId}|${date}`);
+          }
+          for (const e of [...sync.flushed, ...sync.adopted]) {
+            map.set(`${e.userId}|${e.date}`, e);
+          }
+          return {
+            ...prev,
+            myEntries: [...map.values()],
+            loadedFor: sessionUserId,
+          };
+        });
+        setRemoteTick((t) => t + 1);
+      })();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
   }, [supabaseEnabled, sessionUserId]);
 
   const remoteReady =
@@ -1040,8 +1270,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    const uid = getSnapshot().sessionUserId;
     if (supabaseEnabled) {
       await signOutAuth();
+    }
+    if (uid) {
+      writeOverrides(stripUserLocalData(getSnapshot().overrides, uid));
     }
     writeSession(null);
     setAuthProfile(null);
@@ -1078,7 +1312,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (isFutureDate(date)) {
         return { ok: false, message: "미래 날짜에는 저장할 수 없습니다." };
       }
-      const key = `${sessionUserId}|${date}`;
+      const key = qtOverrideKey(sessionUserId, date);
       const wasComplete = completionMap.get(key) === true;
       const err = validationMessage(fields);
       if (err) return { ok: false, message: err };
@@ -1094,8 +1328,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const onTime = date === todaySeoul();
       const earnsLight = onTime;
 
+      const successMessage = earnsLight
+        ? "오늘도 주님의 말씀 안에서 살아가시기를 기도합니다"
+        : "지난 큐티를 저장했어요. 빛은 모이지 않아요.";
+
       /** Always read latest overrides — closure can be stale across await upsert. */
-      const persistLocalEntry = (cloudEntry?: QtEntry) => {
+      const persistLocalEntry = (
+        cloudEntry?: QtEntry,
+        pending?: { baseUpdatedAt: string | null } | "clear",
+      ) => {
         const snap = getSnapshot().overrides;
         const prevNoLight = snap.noLightKeys ?? [];
         const nextNoLight = earnsLight
@@ -1104,6 +1345,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ? prevNoLight
             : [...prevNoLight, key];
         const saved = cloudEntry ?? entry;
+        const pendingSync = { ...(snap.pendingSync ?? {}) };
+        if (pending === "clear") {
+          delete pendingSync[key];
+        } else if (pending) {
+          pendingSync[key] = pending;
+        }
         return writeOverrides({
           ...snap,
           reflections: [
@@ -1119,33 +1366,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
             { userId: sessionUserId, date, completed: true, earnsLight },
           ],
           noLightKeys: nextNoLight,
+          pendingSync,
         });
       };
 
       if (supabaseEnabled) {
-        let res: Awaited<ReturnType<typeof upsertQtEntry>>;
-        try {
-          res = await upsertQtEntry(sessionUserId, date, trimmed);
-        } catch (err) {
-          const detail =
-            err instanceof Error ? err.message : "네트워크 오류";
-          // Keep a local draft so revisit does not look empty after cloud failure.
-          persistLocalEntry();
-          return { ok: false, message: `저장 실패: ${detail}` };
-        }
-        if (!res.ok) {
-          persistLocalEntry();
-          return {
-            ok: false,
-            message: `저장 실패: ${res.error}. Supabase 마이그레이션·시드(u-001)를 확인하세요.`,
-          };
-        }
+        const snapBefore = getSnapshot().overrides;
+        const existingPending = snapBefore.pendingSync?.[key];
+        const existingLocal = (snapBefore.reflections ?? []).find(
+          (r) => r.userId === sessionUserId && r.date === date,
+        );
+        const remoteKnown = remoteQt.myEntries.find(
+          (r) => r.userId === sessionUserId && r.date === date,
+        );
+        // Preserve original base across retries; new rows use null.
+        const baseUpdatedAt: string | null =
+          existingPending?.baseUpdatedAt !== undefined
+            ? existingPending.baseUpdatedAt
+            : (remoteKnown?.updatedAt ??
+              (existingLocal && entryHasQtContent(existingLocal)
+                ? existingLocal.updatedAt
+                : null));
+
+        // Local-first: survive tab close before cloud responds.
+        const persistedLocal = persistLocalEntry(undefined, {
+          baseUpdatedAt,
+        });
         setRemoteQt((prev) => {
           const myEntries = [
             ...prev.myEntries.filter(
               (r) => !(r.userId === sessionUserId && r.date === date),
             ),
-            res.data,
+            entry,
           ];
           const presence = [
             ...prev.presence.filter(
@@ -1165,23 +1417,97 @@ export function AppProvider({ children }: { children: ReactNode }) {
             loadedFor: sessionUserId,
           };
         });
-        // Mirror cloud row into localStorage so reload still shows text when
-        // fetch/RLS lags or fails (previous path only wrote noLightKeys).
-        const persisted = persistLocalEntry(res.data);
         setRemoteTick((t) => t + 1);
         if (!wasComplete && earnsLight) notifyEarned(date);
-        if (!persisted) {
+
+        let res: QtUpsertResult;
+        try {
+          res = await upsertQtEntry(sessionUserId, date, trimmed, {
+            baseUpdatedAt,
+          });
+        } catch (err) {
+          const detail =
+            err instanceof Error ? err.message : "네트워크 오류";
           return {
             ok: true,
-            message:
-              "저장했어요. 이 기기 저장 공간이 부족해 다시 들어오면 클라우드에서 불러와요.",
+            message: persistedLocal
+              ? `기기에 저장했어요. 클라우드 동기화 대기 중이에요 (${detail}).`
+              : `기기에 남기지 못했어요. 네트워크 오류: ${detail}`,
           };
         }
+
+        if (res.ok) {
+          persistLocalEntry(res.data, "clear");
+          setRemoteQt((prev) => {
+            const myEntries = [
+              ...prev.myEntries.filter(
+                (r) => !(r.userId === sessionUserId && r.date === date),
+              ),
+              res.data,
+            ];
+            return {
+              ...prev,
+              myEntries,
+              loadedFor: sessionUserId,
+            };
+          });
+          setRemoteTick((t) => t + 1);
+          if (!persistedLocal) {
+            return {
+              ok: true,
+              message:
+                "저장했어요. 이 기기 저장 공간이 부족해 다시 들어오면 클라우드에서 불러와요.",
+            };
+          }
+          return { ok: true, message: successMessage };
+        }
+
+        if (res.conflict) {
+          if (res.remote) {
+            persistLocalEntry(res.remote, "clear");
+            setRemoteQt((prev) => ({
+              ...prev,
+              myEntries: [
+                ...prev.myEntries.filter(
+                  (r) => !(r.userId === sessionUserId && r.date === date),
+                ),
+                res.remote!,
+              ],
+              loadedFor: sessionUserId,
+            }));
+          } else {
+            const snap = getSnapshot().overrides;
+            const pendingSync = { ...(snap.pendingSync ?? {}) };
+            delete pendingSync[key];
+            writeOverrides({
+              ...snap,
+              reflections: (snap.reflections ?? []).filter(
+                (r) => !(r.userId === sessionUserId && r.date === date),
+              ),
+              completions: (snap.completions ?? []).filter(
+                (c) => !(c.userId === sessionUserId && c.date === date),
+              ),
+              noLightKeys: (snap.noLightKeys ?? []).filter((k) => k !== key),
+              pendingSync,
+            });
+            setRemoteQt((prev) => ({
+              ...prev,
+              myEntries: prev.myEntries.filter(
+                (r) => !(r.userId === sessionUserId && r.date === date),
+              ),
+              presence: prev.presence.filter(
+                (c) => !(c.userId === sessionUserId && c.date === date),
+              ),
+              loadedFor: sessionUserId,
+            }));
+          }
+          setRemoteTick((t) => t + 1);
+          return { ok: false, message: res.error };
+        }
+
         return {
           ok: true,
-          message: earnsLight
-            ? "오늘도 주님의 말씀 안에서 살아가시기를 기도합니다"
-            : "지난 큐티를 저장했어요. 빛은 모이지 않아요.",
+          message: `기기에 저장했어요. 클라우드 동기화 대기 중이에요 (${res.error}).`,
         };
       }
 
@@ -1194,14 +1520,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       }
       if (!wasComplete && earnsLight) notifyEarned(date);
-      return {
-        ok: true,
-        message: earnsLight
-          ? "오늘도 주님의 말씀 안에서 살아가시기를 기도합니다"
-          : "지난 큐티를 저장했어요. 빛은 모이지 않아요.",
-      };
+      return { ok: true, message: successMessage };
     },
-    [sessionUserId, supabaseEnabled, completionMap, notifyEarned],
+    [
+      sessionUserId,
+      supabaseEnabled,
+      completionMap,
+      notifyEarned,
+      remoteQt.myEntries,
+    ],
   );
 
   const clearEntry = useCallback(
@@ -1213,16 +1540,42 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { ok: false, message: "미래 날짜는 변경할 수 없습니다." };
       }
 
-      const key = `${sessionUserId}|${date}`;
+      const key = qtOverrideKey(sessionUserId, date);
+
+      const clearLocalDay = (completedFalse: boolean) => {
+        const snap = getSnapshot().overrides;
+        const pendingSync = { ...(snap.pendingSync ?? {}) };
+        delete pendingSync[key];
+        writeOverrides({
+          ...snap,
+          reflections: (snap.reflections ?? []).filter(
+            (r) => !(r.userId === sessionUserId && r.date === date),
+          ),
+          completions: completedFalse
+            ? [
+                ...(snap.completions ?? []).filter(
+                  (c) => !(c.userId === sessionUserId && c.date === date),
+                ),
+                { userId: sessionUserId, date, completed: false },
+              ]
+            : (snap.completions ?? []).filter(
+                (c) => !(c.userId === sessionUserId && c.date === date),
+              ),
+          noLightKeys: (snap.noLightKeys ?? []).filter((k) => k !== key),
+          pendingSync,
+        });
+      };
 
       if (supabaseEnabled) {
-        const res = await deleteQtEntry(sessionUserId, date);
-        if (!res.ok) {
-          return {
-            ok: false,
-            message: `삭제 실패: ${res.error}`,
-          };
-        }
+        const snapBefore = getSnapshot().overrides;
+        const backupEntry = (snapBefore.reflections ?? []).find(
+          (r) => r.userId === sessionUserId && r.date === date,
+        );
+        const backupPending = snapBefore.pendingSync?.[key];
+        const backupNoLight = (snapBefore.noLightKeys ?? []).includes(key);
+
+        // Drop pending + local first so a mid-flight hydrate cannot resurrect.
+        clearLocalDay(false);
         setRemoteQt((prev) => ({
           ...prev,
           myEntries: prev.myEntries.filter(
@@ -1233,37 +1586,74 @@ export function AppProvider({ children }: { children: ReactNode }) {
           ),
           loadedFor: sessionUserId,
         }));
-        // Drop local drafts / stale completions so lights and calendar update
-        // immediately (overrides overlay remote presence after delete).
-        const snap = getSnapshot().overrides;
-        writeOverrides({
-          ...snap,
-          reflections: (snap.reflections ?? []).filter(
-            (r) => !(r.userId === sessionUserId && r.date === date),
-          ),
-          completions: (snap.completions ?? []).filter(
-            (c) => !(c.userId === sessionUserId && c.date === date),
-          ),
-          noLightKeys: (snap.noLightKeys ?? []).filter((k) => k !== key),
-        });
         setRemoteTick((t) => t + 1);
+
+        const res = await deleteQtEntry(sessionUserId, date);
+        if (!res.ok) {
+          // Restore local mirror so a failed delete does not look like success.
+          if (backupEntry && entryHasQtContent(backupEntry)) {
+            const snap = getSnapshot().overrides;
+            const pendingSync = { ...(snap.pendingSync ?? {}) };
+            if (backupPending) pendingSync[key] = backupPending;
+            const noLightKeys = backupNoLight
+              ? (snap.noLightKeys ?? []).includes(key)
+                ? (snap.noLightKeys ?? [])
+                : [...(snap.noLightKeys ?? []), key]
+              : (snap.noLightKeys ?? []).filter((k) => k !== key);
+            writeOverrides({
+              ...snap,
+              reflections: [
+                ...(snap.reflections ?? []).filter(
+                  (r) => !(r.userId === sessionUserId && r.date === date),
+                ),
+                backupEntry,
+              ],
+              completions: [
+                ...(snap.completions ?? []).filter(
+                  (c) => !(c.userId === sessionUserId && c.date === date),
+                ),
+                {
+                  userId: sessionUserId,
+                  date,
+                  completed: true,
+                  earnsLight: !backupNoLight,
+                },
+              ],
+              noLightKeys,
+              pendingSync,
+            });
+            setRemoteQt((prev) => ({
+              ...prev,
+              myEntries: [
+                ...prev.myEntries.filter(
+                  (r) => !(r.userId === sessionUserId && r.date === date),
+                ),
+                backupEntry,
+              ],
+              presence: [
+                ...prev.presence.filter(
+                  (c) => !(c.userId === sessionUserId && c.date === date),
+                ),
+                {
+                  userId: sessionUserId,
+                  date,
+                  completed: true,
+                  earnsLight: !backupNoLight,
+                },
+              ],
+              loadedFor: sessionUserId,
+            }));
+            setRemoteTick((t) => t + 1);
+          }
+          return {
+            ok: false,
+            message: `삭제 실패: ${res.error}`,
+          };
+        }
         return { ok: true, message: "기록을 지우고 완료를 취소했습니다." };
       }
 
-      const snap = getSnapshot().overrides;
-      writeOverrides({
-        ...snap,
-        reflections: (snap.reflections ?? []).filter(
-          (r) => !(r.userId === sessionUserId && r.date === date),
-        ),
-        completions: [
-          ...(snap.completions ?? []).filter(
-            (c) => !(c.userId === sessionUserId && c.date === date),
-          ),
-          { userId: sessionUserId, date, completed: false },
-        ],
-        noLightKeys: (snap.noLightKeys ?? []).filter((k) => k !== key),
-      });
+      clearLocalDay(true);
       return { ok: true, message: "기록을 지우고 완료를 취소했습니다." };
     },
     [sessionUserId, supabaseEnabled],
@@ -1432,6 +1822,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (name: string) => {
       if (!sessionUserId) {
         return { ok: false, message: "로그인이 필요해요." };
+      }
+      // Seed mock ids (u-001…) always keep roster legal names — scrub would
+      // wipe nameMap and make a success toast lie.
+      if (PROTOTYPE_SEED_ID.test(sessionUserId)) {
+        return {
+          ok: false,
+          message:
+            "데모 계정은 명단 본명을 쓰므로 닉네임을 바꿀 수 없어요.",
+        };
       }
       const trimmed = name.trim();
       if (!trimmed) {
