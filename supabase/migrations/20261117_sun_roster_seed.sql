@@ -71,7 +71,7 @@ insert into public.profiles (id, display_name, group_id, role) values
   ('u-021', '이지현', 'g-03', 'member'),
   ('u-022', '김지혜', 'g-03', 'member'),
   ('u-023', '남윤주', 'g-03', 'member'),
-  ('u-024', '염호성', 'g-04', 'member'),
+  -- u-024 retired (염호성 removed from 오요섭 순; keep id gap)
   ('u-025', '오승현', 'g-04', 'member'),
   ('u-026', '오현화', 'g-04', 'member'),
   ('u-027', '오요섭', 'g-04', 'leader'),
@@ -100,7 +100,7 @@ insert into public.profiles (id, display_name, group_id, role) values
   ('u-050', '최정훈', 'g-07', 'member'),
   ('u-051', '연도의', 'g-07', 'member'),
   ('u-052', '임인택', 'g-07', 'leader'),
-  ('u-053', '최유진', 'g-07', 'member'),
+  -- u-053 retired (최유진 removed from 임인택 순; keep id gap)
   ('u-054', '김기현', 'g-07', 'member'),
   ('u-055', '장용섭', 'g-07', 'member'),
   ('u-056', '신하림', 'g-07', 'member'),
@@ -321,4 +321,4 @@ insert into public.profiles (id, display_name, group_id, role) values
   ('u-271', '박수연', 'g-33', 'member'),
   ('u-272', '공의애', 'g-33', 'member');
 
--- Counts: 33 순, 272 profiles.
+-- Counts: 33 순, 270 profiles (u-024·u-053 retired — id gaps kept).

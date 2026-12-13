@@ -273,7 +273,6 @@ export const DARAKBANGS: Darakbang[] = [
         "최정훈",
         "연도의",
         "임인택",
-        "최유진",
         "김기현",
         "장용섭",
         "신하림",
@@ -297,7 +296,6 @@ export const DARAKBANGS: Darakbang[] = [
     name: "이민지 다락방",
     suns: [
       sun("오요섭 순", [
-        "염호성",
         "오승현",
         "오현화",
         "오요섭",
