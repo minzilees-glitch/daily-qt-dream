@@ -186,6 +186,21 @@ export interface Database {
         Args: { candidate: string };
         Returns: boolean;
       };
+      apply_community_verification: {
+        Args: {
+          p_legal_name: string;
+          p_group_id: string | null;
+          p_role?: string;
+        };
+        Returns: Database["public"]["Tables"]["profiles"]["Row"];
+      };
+      submit_community_exception: {
+        Args: {
+          p_legal_name: string;
+          p_note?: string | null;
+        };
+        Returns: Database["public"]["Tables"]["profiles"]["Row"];
+      };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
