@@ -36,6 +36,17 @@ function mapCommunityStatus(raw: string | null | undefined): CommunityStatus {
   return "pending";
 }
 
+/** Map Postgres / PostgREST errors from community verify into Korean UX copy. */
+function friendlyVerifyError(message: string): string {
+  if (/profiles_group_id_fkey|group_id.*foreign key|violates foreign key constraint.*group/i.test(message)) {
+    return "순 그룹이 DB에 없어요. supabase/migrations/20261213_groups_roster_upsert.sql 을 Supabase SQL Editor에서 실행해 주세요.";
+  }
+  if (/순 그룹\(.*\)이 DB에 없어요/i.test(message)) {
+    return message;
+  }
+  return message;
+}
+
 /** Read display_name for one profile (nickname). */
 export async function fetchDisplayName(
   userId: string,
@@ -522,7 +533,7 @@ export async function applyCommunityVerification(
     rpc.error &&
     !/apply_community_verification|42883|PGRST202/i.test(rpc.error.message)
   ) {
-    return { ok: false, error: rpc.error.message };
+    return { ok: false, error: friendlyVerifyError(rpc.error.message) };
   }
 
   const patch: Database["public"]["Tables"]["profiles"]["Update"] = {
@@ -555,7 +566,9 @@ export async function applyCommunityVerification(
           updated_at: patch.updated_at,
         })
         .eq("id", input.userId);
-      if (leanErr) return { ok: false, error: leanErr.message };
+      if (leanErr) return { ok: false, error: friendlyVerifyError(leanErr.message) };
+    } else if (/profiles_group_id_fkey|group_id.*foreign key|violates foreign key constraint.*group/i.test(error.message)) {
+      return { ok: false, error: friendlyVerifyError(error.message) };
     } else if (/group_id|role can only be changed|protect_profile/i.test(error.message)) {
       return {
         ok: false,
@@ -563,7 +576,7 @@ export async function applyCommunityVerification(
           "공동체 확인 RPC가 필요해요. supabase/migrations/20261213_community_verify_rpc.sql 을 적용해 주세요.",
       };
     } else {
-      return { ok: false, error: error.message };
+      return { ok: false, error: friendlyVerifyError(error.message) };
     }
   }
 

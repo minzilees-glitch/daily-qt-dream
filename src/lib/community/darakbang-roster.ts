@@ -499,11 +499,13 @@ export function findRosterMember(
 /**
  * Map roster 순 display name → mock / seed group id (`g-01`…).
  * Uses SUN_ROSTERS order so profiles.group_id stays aligned with seed.
+ * Those ids must exist in public.groups (see 20261213_groups_roster_upsert.sql);
+ * otherwise verify hits profiles_group_id_fkey.
  */
 export function sunNameToGroupId(sunName: string): string | null {
   // 기타 → 어드민 joins 김병준 순.
   if (sunName === ADMIN_SUN) return KIM_BYEONGJUN_GROUP_ID;
-  // 미배정 / 새가족: no seed 순 group yet.
+  // 미배정 / 새가족: no seed 순 group yet (null is valid FK).
   if (sunName === UNASSIGNED_SUN || sunName === NEW_FAMILY_SUN) return null;
   const idx = SUN_ROSTERS.findIndex((r) => r.groupName === sunName);
   if (idx < 0) return null;
