@@ -16,7 +16,13 @@ function kakaoErrorMessage(code: string | null): string | null {
 }
 
 export default function LoginPage() {
-  const { ready, currentUser, communityStatus, supabaseEnabled } = useApp();
+  const {
+    ready,
+    currentUser,
+    communityStatus,
+    supabaseEnabled,
+    startMockCommunitySignup,
+  } = useApp();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -85,9 +91,27 @@ export default function LoginPage() {
             </button>
 
             {!supabaseEnabled ? (
-              <p className="qt-validation-hint text-center type-caption text-text-secondary">
-                Supabase가 설정되지 않아 카카오 로그인을 쓸 수 없어요.
-              </p>
+              <>
+                <p className="qt-validation-hint text-center type-caption text-text-secondary">
+                  Supabase가 설정되지 않아 카카오 로그인을 쓸 수 없어요.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setError(null);
+                    const res = startMockCommunitySignup();
+                    if (!res.ok) {
+                      setError(res.message);
+                      return;
+                    }
+                    router.replace("/verify");
+                  }}
+                  className="cta-label type-body inline-flex w-full items-center justify-center rounded-full !bg-[var(--cta)] !py-[18px] !font-bold text-white transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cta)] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98]"
+                >
+                  가입 화면 체험하기
+                </button>
+              </>
             ) : (
               <p className="qt-validation-hint text-center type-caption text-text-secondary">
                 로그인 후 다락방 · 순 · 본명으로 공동체 확인을 합니다.

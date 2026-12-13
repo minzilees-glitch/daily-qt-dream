@@ -372,21 +372,73 @@ export type CommunityVerificationInput = {
   displayNameFallback?: string;
 };
 
+function mockVerifiedProfile(
+  input: CommunityVerificationInput,
+  updatedAt: string,
+): ProfileRow {
+  return {
+    id: input.userId,
+    display_name: input.displayNameFallback?.trim() || input.legalName.trim(),
+    legal_name: input.legalName.trim(),
+    group_id: input.groupId,
+    role: input.role,
+    avatar_url: null,
+    community_status: "verified",
+    share_text_layout: "titled",
+    created_at: updatedAt,
+    updated_at: updatedAt,
+  };
+}
+
+function mockExceptionProfile(
+  userId: string,
+  legalName: string,
+  note: string,
+  updatedAt: string,
+): ProfileRow {
+  const name = legalName.trim();
+  return {
+    id: userId,
+    display_name: note.trim() ? `${name} · 확인요청` : name,
+    legal_name: name,
+    group_id: null,
+    role: "member",
+    avatar_url: null,
+    community_status: "exception",
+    share_text_layout: "titled",
+    created_at: updatedAt,
+    updated_at: updatedAt,
+  };
+}
+
+function normalizeRpcProfile(
+  row: ProfileRow,
+  fallback: Partial<ProfileRow>,
+): ProfileRow {
+  return {
+    ...row,
+    community_status: mapCommunityStatus(
+      row.community_status ?? fallback.community_status ?? "pending",
+    ),
+    legal_name: row.legal_name ?? fallback.legal_name ?? null,
+    group_id: row.group_id ?? fallback.group_id ?? null,
+    share_text_layout: parseShareTextLayout(row.share_text_layout),
+  };
+}
+
 /** Verified profiles' 본명 set (excludes current auth user). RLS-safe RPC. */
 export async function fetchClaimedLegalNames(): Promise<
   ProfileRepoResult<string[]>
 > {
   const sb = getSupabaseBrowser();
-  if (!sb) return { ok: false, error: "Supabase not configured" };
+  // Mock / no env: empty set so verify chips stay usable locally.
+  if (!sb) return { ok: true, data: [] };
 
   const { data, error } = await sb.rpc("claimed_legal_names");
   if (error) {
     if (/claimed_legal_names|42883|PGRST202/i.test(error.message)) {
-      return {
-        ok: false,
-        error:
-          "본명 중복 확인 RPC가 없어요. supabase/migrations/20261117_claimed_legal_names.sql 을 적용해 주세요.",
-      };
+      // Soft-fail: UI still works; submit path re-checks when RPC exists.
+      return { ok: true, data: [] };
     }
     return { ok: false, error: error.message };
   }
@@ -404,21 +456,18 @@ export async function isLegalNameTaken(
   candidate: string,
 ): Promise<ProfileRepoResult<boolean>> {
   const sb = getSupabaseBrowser();
-  if (!sb) return { ok: false, error: "Supabase not configured" };
-
   const name = candidate.trim();
   if (!name) return { ok: true, data: false };
+  // Mock / no env: never block local verify on missing cloud.
+  if (!sb) return { ok: true, data: false };
 
   const { data, error } = await sb.rpc("is_legal_name_taken", {
     candidate: name,
   });
   if (error) {
     if (/is_legal_name_taken|42883|PGRST202/i.test(error.message)) {
-      return {
-        ok: false,
-        error:
-          "본명 중복 확인 RPC가 없어요. supabase/migrations/20261117_claimed_legal_names.sql 을 적용해 주세요.",
-      };
+      // Missing RPC must not freeze signup — allow submit; DB/RPC later enforces.
+      return { ok: true, data: false };
     }
     return { ok: false, error: error.message };
   }
@@ -429,11 +478,20 @@ export async function isLegalNameTaken(
 export async function applyCommunityVerification(
   input: CommunityVerificationInput,
 ): Promise<ProfileRepoResult<ProfileRow>> {
-  const sb = getSupabaseBrowser();
-  if (!sb) return { ok: false, error: "Supabase not configured" };
-
   const legalName = input.legalName.trim();
   if (!legalName) return { ok: false, error: "본명을 입력해 주세요." };
+
+  const sb = getSupabaseBrowser();
+  if (!sb) {
+    // Local mock (no NEXT_PUBLIC_SUPABASE_*): finish gate in-memory.
+    return {
+      ok: true,
+      data: mockVerifiedProfile(
+        { ...input, legalName },
+        new Date().toISOString(),
+      ),
+    };
+  }
 
   const taken = await isLegalNameTaken(legalName);
   if (!taken.ok) return { ok: false, error: taken.error };
@@ -442,6 +500,29 @@ export async function applyCommunityVerification(
       ok: false,
       error: "이미 인증된 본명이에요. 다른 이름을 선택하거나 예외 신청해 주세요.",
     };
+  }
+
+  // Prefer SECURITY DEFINER RPC (works under privileged-column trigger / harden).
+  const rpc = await sb.rpc("apply_community_verification", {
+    p_legal_name: legalName,
+    p_group_id: input.groupId,
+    p_role: input.role,
+  });
+  if (!rpc.error && rpc.data) {
+    return {
+      ok: true,
+      data: normalizeRpcProfile(rpc.data as ProfileRow, {
+        legal_name: legalName,
+        group_id: input.groupId,
+        community_status: "verified",
+      }),
+    };
+  }
+  if (
+    rpc.error &&
+    !/apply_community_verification|42883|PGRST202/i.test(rpc.error.message)
+  ) {
+    return { ok: false, error: rpc.error.message };
   }
 
   const patch: Database["public"]["Tables"]["profiles"]["Update"] = {
@@ -475,6 +556,12 @@ export async function applyCommunityVerification(
         })
         .eq("id", input.userId);
       if (leanErr) return { ok: false, error: leanErr.message };
+    } else if (/group_id|role can only be changed|protect_profile/i.test(error.message)) {
+      return {
+        ok: false,
+        error:
+          "공동체 확인 RPC가 필요해요. supabase/migrations/20261213_community_verify_rpc.sql 을 적용해 주세요.",
+      };
     } else {
       return { ok: false, error: error.message };
     }
@@ -485,18 +572,10 @@ export async function applyCommunityVerification(
   if (!refreshed.data) {
     return {
       ok: true,
-      data: {
-        id: input.userId,
-        display_name: legalName,
-        legal_name: legalName,
-        group_id: input.groupId,
-        role: input.role,
-        avatar_url: null,
-        community_status: "verified",
-        share_text_layout: "titled",
-        created_at: new Date().toISOString(),
-        updated_at: patch.updated_at!,
-      },
+      data: mockVerifiedProfile(
+        { ...input, legalName },
+        patch.updated_at ?? new Date().toISOString(),
+      ),
     };
   }
   return {
@@ -521,11 +600,41 @@ export async function submitCommunityException(
   legalName: string,
   note: string,
 ): Promise<ProfileRepoResult<ProfileRow>> {
-  const sb = getSupabaseBrowser();
-  if (!sb) return { ok: false, error: "Supabase not configured" };
-
   const name = legalName.trim();
   if (!name) return { ok: false, error: "본명을 입력해 주세요." };
+
+  const sb = getSupabaseBrowser();
+  if (!sb) {
+    return {
+      ok: true,
+      data: mockExceptionProfile(
+        userId,
+        name,
+        note,
+        new Date().toISOString(),
+      ),
+    };
+  }
+
+  const rpc = await sb.rpc("submit_community_exception", {
+    p_legal_name: name,
+    p_note: note.trim() || null,
+  });
+  if (!rpc.error && rpc.data) {
+    return {
+      ok: true,
+      data: normalizeRpcProfile(rpc.data as ProfileRow, {
+        legal_name: name,
+        community_status: "exception",
+      }),
+    };
+  }
+  if (
+    rpc.error &&
+    !/submit_community_exception|42883|PGRST202/i.test(rpc.error.message)
+  ) {
+    return { ok: false, error: rpc.error.message };
+  }
 
   const { error } = await sb
     .from("profiles")

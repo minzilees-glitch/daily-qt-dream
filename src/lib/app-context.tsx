@@ -97,6 +97,11 @@ interface AppState {
     legalName: string,
     note: string,
   ) => Promise<{ ok: boolean; message: string }>;
+  /**
+   * Local mock only (no Supabase): start a pending session so `/verify`
+   * can be exercised without Kakao.
+   */
+  startMockCommunitySignup: () => { ok: boolean; message: string };
   logout: () => Promise<void>;
   /** Save QT entry; marks day complete if valid. */
   saveEntry: (
@@ -169,7 +174,15 @@ interface Overrides {
    * (`null` = never synced / new row). Prevents delete-resurrection flushes.
    */
   pendingSync?: Record<string, { baseUpdatedAt: string | null }>;
+  /**
+   * Local-mock auth profile (pending/verified/exception) when Supabase is off.
+   * Lets `/verify` survive reload without Kakao.
+   */
+  mockProfile?: ProfileRow | null;
 }
+
+/** Session id for mock-only community signup walkthrough. */
+const MOCK_PENDING_USER_ID = "mock-pending-user";
 
 const emptyOverrides = (): Overrides => ({
   completions: [],
@@ -202,6 +215,8 @@ function stripUserLocalData(overrides: Overrides, userId: string): Overrides {
   delete shareTextLayoutMap[userId];
   const userGroupMap = { ...(overrides.userGroupMap ?? {}) };
   delete userGroupMap[userId];
+  const mockProfile =
+    overrides.mockProfile?.id === userId ? null : overrides.mockProfile ?? null;
   return {
     ...overrides,
     reflections: (overrides.reflections ?? []).filter((r) => r.userId !== userId),
@@ -214,6 +229,7 @@ function stripUserLocalData(overrides: Overrides, userId: string): Overrides {
     shareTextLayoutMap,
     userGroupMap,
     pendingSync,
+    mockProfile,
   };
 }
 
@@ -614,8 +630,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
   /** Bootstrap Kakao / Supabase session on load (replaces local test login). */
   useEffect(() => {
     if (!supabaseEnabled) {
-      // Local mock (no NEXT_PUBLIC_SUPABASE_*): seed session u-001 must pass AuthGate.
-      setCommunityStatus("verified");
+      // Local mock (no NEXT_PUBLIC_SUPABASE_*):
+      // - Seed roster ids (u-00N) are already community members → verified.
+      // - Persisted mockProfile (가입 체험) restores pending/verified/exception.
+      const sid = getSnapshot().sessionUserId;
+      const mockProfile = getSnapshot().overrides.mockProfile ?? null;
+      if (sid && PROTOTYPE_SEED_ID.test(sid)) {
+        setCommunityStatus("verified");
+      } else if (sid && mockProfile?.id === sid) {
+        setAuthProfile(mockProfile);
+        setCommunityStatus(
+          isCommunityVerified(mockProfile)
+            ? "verified"
+            : mapStatus(mockProfile),
+        );
+      } else {
+        setCommunityStatus("pending");
+      }
       setAuthBootstrapped(true);
       return;
     }
@@ -1234,8 +1265,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!res.ok) return { ok: false, message: res.error };
       setAuthProfile(res.data);
       setCommunityStatus("verified");
+      const snap = getSnapshot().overrides;
       const userGroupMap = {
-        ...(getSnapshot().overrides.userGroupMap ?? {}),
+        ...(snap.userGroupMap ?? {}),
       };
       if (input.groupId) {
         userGroupMap[sessionUserId] = input.groupId;
@@ -1243,12 +1275,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         delete userGroupMap[sessionUserId];
       }
       writeOverrides({
-        ...getSnapshot().overrides,
+        ...snap,
         userGroupMap,
+        // Persist mock gate result so reload keeps verified without Supabase.
+        mockProfile: supabaseEnabled ? snap.mockProfile ?? null : res.data,
       });
       return { ok: true, message: "공동체 확인이 완료됐어요." };
     },
-    [sessionUserId],
+    [sessionUserId, supabaseEnabled],
   );
 
   const submitVerificationException = useCallback(
@@ -1264,10 +1298,46 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!res.ok) return { ok: false, message: res.error };
       setAuthProfile(res.data);
       setCommunityStatus("exception");
+      if (!supabaseEnabled) {
+        writeOverrides({
+          ...getSnapshot().overrides,
+          mockProfile: res.data,
+        });
+      }
       return { ok: true, message: "확인 요청을 남겼어요." };
     },
-    [sessionUserId],
+    [sessionUserId, supabaseEnabled],
   );
+
+  const startMockCommunitySignup = useCallback(() => {
+    if (supabaseEnabled) {
+      return {
+        ok: false,
+        message: "Supabase 모드에서는 카카오 로그인을 이용해 주세요.",
+      };
+    }
+    const now = new Date().toISOString();
+    const profile: ProfileRow = {
+      id: MOCK_PENDING_USER_ID,
+      display_name: "체험",
+      legal_name: null,
+      group_id: null,
+      role: "member",
+      avatar_url: null,
+      community_status: "pending",
+      share_text_layout: "titled",
+      created_at: now,
+      updated_at: now,
+    };
+    writeSession(MOCK_PENDING_USER_ID);
+    setAuthProfile(profile);
+    setCommunityStatus("pending");
+    writeOverrides({
+      ...getSnapshot().overrides,
+      mockProfile: profile,
+    });
+    return { ok: true, message: "공동체 확인 화면으로 이동해요." };
+  }, [supabaseEnabled]);
 
   const logout = useCallback(async () => {
     const uid = getSnapshot().sessionUserId;
@@ -1910,6 +1980,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     hydrateFromAuthUser,
     applyRosterVerification,
     submitVerificationException,
+    startMockCommunitySignup,
     logout,
     saveEntry,
     clearEntry,
