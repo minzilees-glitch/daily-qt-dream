@@ -2,6 +2,10 @@
 -- 김병준 순 pinned; 김송하 순 (not 김승하); 다락방장 = admin (김병준 순 all admin).
 -- Paste into Supabase SQL Editor after 20261103_qt_storage.sql / avatars.
 -- Ids match app mock: g-01… / u-001… (이민지 = u-001).
+--
+-- ⚠️ DESTRUCTIVE — deletes qt_entries / profiles / groups. Do NOT run on
+-- production with real Kakao users. For prod groups only, use
+-- 20261213_groups_roster_upsert.sql (safe upsert, no deletes).
 
 -- Clear dependent QT rows then reseed groups/profiles for deterministic ids.
 delete from public.qt_entries;
