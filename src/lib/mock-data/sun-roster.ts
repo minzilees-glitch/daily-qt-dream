@@ -63,7 +63,6 @@ export const SUN_ROSTERS: SunRoster[] = [
   {
     groupName: "오요섭 순",
     members: [
-      { name: "염호성", isLeader: false, isAdmin: false },
       { name: "오승현", isLeader: false, isAdmin: false },
       { name: "오현화", isLeader: false, isAdmin: false },
       { name: "오요섭", isLeader: true, isAdmin: false },
@@ -108,7 +107,6 @@ export const SUN_ROSTERS: SunRoster[] = [
       { name: "최정훈", isLeader: false, isAdmin: false },
       { name: "연도의", isLeader: false, isAdmin: false },
       { name: "임인택", isLeader: true, isAdmin: false },
-      { name: "최유진", isLeader: false, isAdmin: false },
       { name: "김기현", isLeader: false, isAdmin: false },
       { name: "장용섭", isLeader: false, isAdmin: false },
       { name: "신하림", isLeader: false, isAdmin: false },
