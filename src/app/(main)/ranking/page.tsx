@@ -11,7 +11,10 @@ import {
   currentYearMonth,
   TERM_14_START_YM,
 } from "@/lib/dates";
-import { computeGroupRanking } from "@/lib/stats";
+import {
+  computeGroupRanking,
+  groupsEligibleForRanking,
+} from "@/lib/stats";
 
 function clampRankingYm(ym: string): string {
   const cur = currentYearMonth();
@@ -28,8 +31,9 @@ export default function RankingPage() {
 
   const rows = useMemo(() => {
     if (preTerm) return [];
+    // Mock + Supabase both use g-01 for 김병준 순; drop from ranking only.
     return computeGroupRanking(
-      groups,
+      groupsEligibleForRanking(groups),
       users,
       completions,
       ym,
