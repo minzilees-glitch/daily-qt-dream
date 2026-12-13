@@ -4,6 +4,7 @@ import type {
   QtCompletion,
   User,
 } from "@/types";
+import { KIM_BYEONGJUN_GROUP_ID } from "@/lib/community/darakbang-roster";
 import {
   currentYearMonth,
   listDatesInMonth,
@@ -14,6 +15,17 @@ import {
   weekDatesSunFirst,
   weekdaySunFirst,
 } from "@/lib/dates";
+
+/**
+ * 김병준 순 (admin set, g-01) — omitted from public 순 ranking
+ * aggregates (mock + Supabase share the same group id).
+ */
+export const RANKING_EXCLUDED_GROUP_ID = KIM_BYEONGJUN_GROUP_ID;
+
+/** Groups that participate in ranking tab totals / place numbers. */
+export function groupsEligibleForRanking(groups: Group[]): Group[] {
+  return groups.filter((g) => g.id !== RANKING_EXCLUDED_GROUP_ID);
+}
 
 export function completionSetKey(userId: string, date: string): string {
   return `${userId}|${date}`;
@@ -148,7 +160,11 @@ export function groupMonthStats(
   };
 }
 
-/** Rank by light count desc. Ties share the same rank (1,2,2,4). */
+/**
+ * Rank by light count desc. Ties share the same rank (1,2,2,4).
+ * Callers for the ranking tab should pass `groupsEligibleForRanking(groups)`
+ * so admin 김병준 순 is omitted; other tabs may pass the full list.
+ */
 export function computeGroupRanking(
   groups: Group[],
   users: User[],

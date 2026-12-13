@@ -430,7 +430,7 @@ export const DARAKBANGS: Darakbang[] = [
 ];
 
 /** Seed group id for 김병준 순 (admin / 어드민 home). */
-const KIM_BYEONGJUN_GROUP_ID = "g-01";
+export const KIM_BYEONGJUN_GROUP_ID = "g-01";
 const ADMIN_SUN = "어드민";
 const UNASSIGNED_SUN = "미배정";
 const NEW_FAMILY_SUN = "새가족";
