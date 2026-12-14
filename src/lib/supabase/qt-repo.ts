@@ -216,6 +216,43 @@ export async function fetchQtPresence(): Promise<
   };
 }
 
+/** Per-순 light totals for the ranking tab (SECURITY DEFINER RPC). */
+export type RankingGroupStatRow = {
+  groupId: string;
+  lights: number;
+  memberCount: number;
+};
+
+export async function fetchRankingGroupStats(
+  from: string,
+  to: string,
+): Promise<QtRepoResult<RankingGroupStatRow[]>> {
+  const sb = getSupabaseBrowser();
+  if (!sb) return { ok: false, error: "Supabase not configured" };
+
+  const { data, error } = await sb.rpc("get_ranking_group_stats", {
+    p_from: from,
+    p_to: to,
+  });
+
+  if (error) return { ok: false, error: error.message };
+
+  type RpcRow = {
+    group_id: string;
+    lights: number | string;
+    member_count: number | string;
+  };
+
+  return {
+    ok: true,
+    data: ((data ?? []) as RpcRow[]).map((r) => ({
+      groupId: r.group_id,
+      lights: Number(r.lights) || 0,
+      memberCount: Number(r.member_count) || 0,
+    })),
+  };
+}
+
 type FullUpsertRow = {
   user_id: string;
   entry_date: string;

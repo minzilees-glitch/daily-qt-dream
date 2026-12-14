@@ -5,14 +5,17 @@ import { MonthPicker } from "@/components/ui/MonthPicker";
 import { DayParticipation } from "@/components/groups/DayParticipation";
 import { WeekdayParticipation } from "@/components/groups/WeekdayParticipation";
 import { SkyWalkers } from "@/components/groups/SkyWalkers";
+import { usePublicGroupRanking } from "@/hooks/usePublicGroupRanking";
 import { useSeoulToday } from "@/hooks/useSeoulToday";
 import { useApp } from "@/lib/app-context";
 import { addMonths, yearMonthOf } from "@/lib/dates";
 import {
   buildCompletionSet,
-  computeGroupRanking,
+  buildLightSet,
   groupDayParticipation,
+  groupMonthStats,
   groupThisWeekWeekdayParticipation,
+  RANKING_EXCLUDED_GROUP_ID,
 } from "@/lib/stats";
 
 export default function GroupPage() {
@@ -24,6 +27,9 @@ export default function GroupPage() {
   const ym = pickedYm ?? todayYm;
 
   const set = useMemo(() => buildCompletionSet(completions), [completions]);
+  const lightSet = useMemo(() => buildLightSet(completions), [completions]);
+  // Same rows / place numbers as `/ranking` (excludes 김병준 순).
+  const { rowForGroup, rankLabelForGroup } = usePublicGroupRanking(ym);
 
   const members = useMemo(() => {
     if (!currentUser) return [];
@@ -38,14 +44,20 @@ export default function GroupPage() {
   if (!currentUser) return null;
 
   const group = groups.find((g) => g.id === currentUser.groupId);
-  const ranking = computeGroupRanking(
-    groups,
-    users,
-    completions,
-    ym,
-    currentUser.groupId,
-  );
-  const myRank = ranking.find((r) => r.groupId === currentUser.groupId);
+  const publicRow = rowForGroup(currentUser.groupId);
+  // Excluded 순 still shows own lights on 우리순; not in public ranking rows.
+  const ownStats =
+    currentUser.groupId === RANKING_EXCLUDED_GROUP_ID
+      ? groupMonthStats(
+          currentUser.groupId,
+          users,
+          ym,
+          set,
+          lightSet,
+        )
+      : null;
+  const memberCount = publicRow?.memberCount ?? ownStats?.memberCount ?? 0;
+  const lights = publicRow?.lights ?? ownStats?.lights ?? 0;
   const dayPart = groupDayParticipation(
     currentUser.groupId,
     users,
@@ -79,11 +91,9 @@ export default function GroupPage() {
         <div className="sky-walkers-bleed mt-0.5 animate-fade-up">
           <SkyWalkers
             members={members}
-            memberCount={myRank?.memberCount ?? 0}
-            lights={myRank?.lights ?? 0}
-            rankLabel={
-              myRank && myRank.lights > 0 ? `${myRank.rank}위` : "-"
-            }
+            memberCount={memberCount}
+            lights={lights}
+            rankLabel={rankLabelForGroup(currentUser.groupId)}
           />
         </div>
       </header>
