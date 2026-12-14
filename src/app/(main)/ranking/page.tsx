@@ -1,20 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { MonthPicker } from "@/components/ui/MonthPicker";
 import {
   RankingList,
   RANKING_MY_ROW_ID,
 } from "@/components/ranking/RankingList";
+import { usePublicGroupRanking } from "@/hooks/usePublicGroupRanking";
 import { useApp } from "@/lib/app-context";
-import {
-  currentYearMonth,
-  TERM_14_START_YM,
-} from "@/lib/dates";
-import {
-  computeGroupRanking,
-  groupsEligibleForRanking,
-} from "@/lib/stats";
+import { currentYearMonth, TERM_14_START_YM } from "@/lib/dates";
 
 function clampRankingYm(ym: string): string {
   const cur = currentYearMonth();
@@ -24,24 +18,13 @@ function clampRankingYm(ym: string): string {
 }
 
 export default function RankingPage() {
-  const { currentUser, groups, users, completions } = useApp();
+  const { currentUser } = useApp();
   const [ym, setYm] = useState(() => clampRankingYm(currentYearMonth()));
-
   const preTerm = ym < TERM_14_START_YM;
+  const { rows } = usePublicGroupRanking(preTerm ? TERM_14_START_YM : ym);
+  const rankingRows = preTerm ? [] : rows;
 
-  const rows = useMemo(() => {
-    if (preTerm) return [];
-    // Mock + Supabase both use g-01 for 김병준 순; drop from ranking only.
-    return computeGroupRanking(
-      groupsEligibleForRanking(groups),
-      users,
-      completions,
-      ym,
-      currentUser?.groupId,
-    );
-  }, [preTerm, groups, users, completions, ym, currentUser?.groupId]);
-
-  const hasMine = rows.some((r) => r.isMine);
+  const hasMine = rankingRows.some((r) => r.isMine);
 
   const scrollToMyGroup = () => {
     const el = document.getElementById(RANKING_MY_ROW_ID);
@@ -84,7 +67,7 @@ export default function RankingPage() {
               14기 시작 전입니다.
             </p>
           ) : (
-            <RankingList rows={rows} />
+            <RankingList rows={rankingRows} />
           )}
         </div>
       </section>

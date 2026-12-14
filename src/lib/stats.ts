@@ -160,6 +160,32 @@ export function groupMonthStats(
   };
 }
 
+/** Cloud / RPC aggregate for one 순 (no journal text). */
+export type RankingGroupStat = {
+  groupId: string;
+  lights: number;
+  memberCount: number;
+};
+
+function assignCompetitionRanks(rows: GroupRankRow[]): GroupRankRow[] {
+  rows.sort((a, b) => {
+    if (b.lights !== a.lights) return b.lights - a.lights;
+    return a.groupName.localeCompare(b.groupName, "ko");
+  });
+
+  let lastLights = Number.NaN;
+  let lastRank = 0;
+  rows.forEach((row, i) => {
+    if (row.lights !== lastLights) {
+      lastRank = i + 1;
+      lastLights = row.lights;
+    }
+    row.rank = lastRank;
+  });
+
+  return rows;
+}
+
 /**
  * Rank by light count desc. Ties share the same rank (1,2,2,4).
  * Callers for the ranking tab should pass `groupsEligibleForRanking(groups)`
@@ -187,22 +213,37 @@ export function computeGroupRanking(
     };
   });
 
-  rows.sort((a, b) => {
-    if (b.lights !== a.lights) return b.lights - a.lights;
-    return a.groupName.localeCompare(b.groupName, "ko");
+  return assignCompetitionRanks(rows);
+}
+
+/**
+ * Ranking tab path when Supabase returns per-group light totals.
+ * Avoids client roster UUID mismatch (same-순 presence vs mock seed users).
+ */
+export function computeGroupRankingFromStats(
+  groups: Group[],
+  stats: RankingGroupStat[],
+  yearMonth: string,
+  myGroupId?: string,
+): GroupRankRow[] {
+  const byId = new Map(stats.map((s) => [s.groupId, s]));
+  const dayCount = rankingScopeDays(yearMonth).length;
+  const rows = groupsEligibleForRanking(groups).map((g) => {
+    const s = byId.get(g.id);
+    const memberCount = s?.memberCount ?? 0;
+    const lights = s?.lights ?? 0;
+    return {
+      rank: 0,
+      groupId: g.id,
+      groupName: g.name,
+      memberCount,
+      lights,
+      possibleCount: memberCount * dayCount,
+      isMine: myGroupId ? g.id === myGroupId : false,
+    };
   });
 
-  let lastLights = Number.NaN;
-  let lastRank = 0;
-  rows.forEach((row, i) => {
-    if (row.lights !== lastLights) {
-      lastRank = i + 1;
-      lastLights = row.lights;
-    }
-    row.rank = lastRank;
-  });
-
-  return rows;
+  return assignCompetitionRanks(rows);
 }
 
 /** Numeric light count only — pair with LightIcon in UI. */

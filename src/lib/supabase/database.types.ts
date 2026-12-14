@@ -162,6 +162,17 @@ export interface Database {
           entry_count: number;
         }[];
       };
+      get_ranking_group_stats: {
+        Args: {
+          p_from: string;
+          p_to: string;
+        };
+        Returns: {
+          group_id: string;
+          lights: number;
+          member_count: number;
+        }[];
+      };
       current_profile_id: {
         Args: Record<string, never>;
         Returns: string;
