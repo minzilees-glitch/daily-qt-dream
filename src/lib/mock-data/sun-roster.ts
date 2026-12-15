@@ -105,7 +105,6 @@ export const SUN_ROSTERS: SunRoster[] = [
       { name: "이혜준", isLeader: false, isAdmin: false },
       { name: "김형오", isLeader: false, isAdmin: false },
       { name: "최정훈", isLeader: false, isAdmin: false },
-      { name: "연도의", isLeader: false, isAdmin: false },
       { name: "임인택", isLeader: true, isAdmin: false },
       { name: "김기현", isLeader: false, isAdmin: false },
       { name: "장용섭", isLeader: false, isAdmin: false },
