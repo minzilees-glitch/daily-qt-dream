@@ -139,6 +139,8 @@ export interface Database {
           user_id: string;
           entry_date: string;
           updated_at: string;
+          created_at: string;
+          earns_light: boolean;
         };
         Relationships: [];
       };
@@ -149,6 +151,7 @@ export interface Database {
         Returns: {
           user_id: string;
           entry_date: string;
+          earns_light: boolean;
         }[];
       };
       get_group_qt_counts: {

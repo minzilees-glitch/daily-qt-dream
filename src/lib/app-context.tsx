@@ -19,7 +19,11 @@ import type {
   User,
 } from "@/types";
 import { getMockData, TEST_USER_ID } from "@/lib/mock-data";
-import { isFutureDate, todaySeoul } from "@/lib/dates";
+import {
+  earnsLightFromCreatedAt,
+  isFutureDate,
+  resolveEarnsLightOnSave,
+} from "@/lib/dates";
 import { loadJson, removeKey, saveJson, trySaveJson } from "@/lib/storage";
 import {
   entryHasQtContent,
@@ -201,6 +205,46 @@ function qtOverrideKey(userId: string, date: string): string {
   return `${userId}|${date}`;
 }
 
+/**
+ * Align local noLightKeys with cloud `created_at` for known rows.
+ * Days without `createdAt` (pending local drafts) keep prior sticky flags.
+ */
+function syncNoLightKeysFromEntries(
+  noLightKeys: string[],
+  userId: string,
+  entries: QtEntry[],
+): string[] {
+  const cloudEarn = new Map<string, boolean>();
+  for (const e of entries) {
+    if (e.userId !== userId || !e.createdAt) continue;
+    const earns = earnsLightFromCreatedAt(e.createdAt, e.date);
+    if (earns !== null) cloudEarn.set(e.date, earns);
+  }
+  const next = noLightKeys.filter((k) => {
+    if (!k.startsWith(`${userId}|`)) return true;
+    const date = k.slice(userId.length + 1);
+    if (!cloudEarn.has(date)) return true;
+    return cloudEarn.get(date) === false;
+  });
+  for (const [date, earns] of cloudEarn) {
+    if (!earns) {
+      const key = qtOverrideKey(userId, date);
+      if (!next.includes(key)) next.push(key);
+    }
+  }
+  return next;
+}
+
+function presenceFromEntry(entry: QtEntry): QtCompletion {
+  const fromCreated = earnsLightFromCreatedAt(entry.createdAt, entry.date);
+  return {
+    userId: entry.userId,
+    date: entry.date,
+    completed: true,
+    ...(typeof fromCreated === "boolean" ? { earnsLight: fromCreated } : {}),
+  };
+}
+
 /** Drop one user's QT / profile local cache (logout / shared device). */
 function stripUserLocalData(overrides: Overrides, userId: string): Overrides {
   const pendingSync = { ...(overrides.pendingSync ?? {}) };
@@ -377,6 +421,10 @@ async function flushLocalQtToCloud(
   }
 
   if (dirty || flushed.length > 0 || adopted.length > 0) {
+    noLightKeys = syncNoLightKeysFromEntries(noLightKeys, userId, [
+      ...flushed,
+      ...adopted,
+    ]);
     writeOverrides({
       ...getSnapshot().overrides,
       reflections,
@@ -768,11 +816,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ? prev.presence
             : mine.data
                 .filter((e) => entryHasQtContent(e))
-                .map((e) => ({
-                  userId: e.userId,
-                  date: e.date,
-                  completed: true as const,
-                }));
+                .map((e) => presenceFromEntry(e));
         return {
           myEntries,
           presence: presenceRows,
@@ -784,6 +828,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
           loadedFor: sessionUserId,
         };
       });
+      // Repair local noLightKeys from cloud created_at (fixes next-day edit wipe).
+      if (mine.ok) {
+        const snap = getSnapshot().overrides;
+        const synced = syncNoLightKeysFromEntries(
+          snap.noLightKeys ?? [],
+          sessionUserId,
+          mine.data,
+        );
+        const prevKeys = snap.noLightKeys ?? [];
+        const changed =
+          synced.length !== prevKeys.length ||
+          synced.some((k) => !prevKeys.includes(k));
+        if (changed) {
+          writeOverrides({ ...snap, noLightKeys: synced });
+        }
+      }
       if (avatars.ok) setRemoteAvatars(avatars.data);
       // Supabase mode: never keep data-URL thumbnails in localStorage.
       {
@@ -825,11 +885,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 ),
                 ...[...sync.flushed, ...sync.adopted]
                   .filter((e) => entryHasQtContent(e))
-                  .map((e) => ({
-                    userId: e.userId,
-                    date: e.date,
-                    completed: true as const,
-                  })),
+                  .map((e) => presenceFromEntry(e)),
               ],
               loadedFor: sessionUserId,
             };
@@ -1167,20 +1223,54 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return fromOverrides;
   }, [overrides.noLightKeys, overrides.completions]);
 
+  /** Cloud / presence earn flags (first-save). Own local noLightKeys fill gaps. */
+  const earnsLightByKey = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const c of remoteQt.presence) {
+      if (typeof c.earnsLight === "boolean") {
+        map.set(`${c.userId}|${c.date}`, c.earnsLight);
+      }
+    }
+    for (const e of remoteQt.myEntries) {
+      const fromCreated = earnsLightFromCreatedAt(e.createdAt, e.date);
+      if (fromCreated !== null) {
+        map.set(`${e.userId}|${e.date}`, fromCreated);
+      }
+    }
+    for (const key of noLightKeySet) {
+      if (!map.has(key)) map.set(key, false);
+    }
+    for (const c of overrides.completions) {
+      const key = `${c.userId}|${c.date}`;
+      if (typeof c.earnsLight === "boolean" && !map.has(key)) {
+        map.set(key, c.earnsLight);
+      }
+    }
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    remoteQt.presence,
+    remoteQt.myEntries,
+    noLightKeySet,
+    overrides.completions,
+    remoteTick,
+  ]);
+
   const completions = useMemo(() => {
     const list: QtCompletion[] = [];
     for (const [key, completed] of completionMap) {
       const [userId, date] = key.split("|");
-      if (!completed) continue;
+      if (!completed || !userId || !date) continue;
+      const known = earnsLightByKey.get(key);
       list.push({
         userId,
         date,
         completed: true,
-        earnsLight: !noLightKeySet.has(key),
+        earnsLight: known !== undefined ? known : !noLightKeySet.has(key),
       });
     }
     return list;
-  }, [completionMap, noLightKeySet]);
+  }, [completionMap, earnsLightByKey, noLightKeySet]);
 
   const reflections = useMemo(
     () => Array.from(reflectionMap.values()),
@@ -1388,19 +1478,45 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (err) return { ok: false, message: err };
 
       const trimmed = trimFields(fields);
+      const snapForEarn = getSnapshot().overrides;
+      const previouslyNoLight =
+        (snapForEarn.noLightKeys ?? []).includes(key) ||
+        snapForEarn.completions?.some(
+          (c) =>
+            c.userId === sessionUserId &&
+            c.date === date &&
+            c.earnsLight === false,
+        ) === true;
+      const remoteKnownForEarn = remoteQt.myEntries.find(
+        (r) => r.userId === sessionUserId && r.date === date,
+      );
+      const localKnown = (snapForEarn.reflections ?? []).find(
+        (r) => r.userId === sessionUserId && r.date === date,
+      );
+      const cloudCreatedAt =
+        remoteKnownForEarn?.createdAt ?? localKnown?.createdAt ?? null;
+
+      // First-save sticky: cloud created_at wins; else keep prior earn; else today===date.
+      const earnsLight = resolveEarnsLightOnSave({
+        entryDate: date,
+        wasComplete,
+        previouslyNoLight,
+        cloudCreatedAt,
+      });
+
       const entry: QtEntry = {
         userId: sessionUserId,
         date,
         ...trimmed,
         updatedAt: new Date().toISOString(),
+        ...(cloudCreatedAt ? { createdAt: cloudCreatedAt } : {}),
       };
-      // Only same-day completion earns a light; past backfills save without count/burst.
-      const onTime = date === todaySeoul();
-      const earnsLight = onTime;
 
-      const successMessage = earnsLight
-        ? "오늘도 주님의 말씀 안에서 살아가시기를 기도합니다"
-        : "지난 큐티를 저장했어요. 빛은 모이지 않아요.";
+      // Only remind on first past-date completion — not on later edits.
+      const successMessage =
+        !wasComplete && !earnsLight
+          ? "지난 큐티를 저장했어요. 빛은 모이지 않아요."
+          : "오늘도 주님의 말씀 안에서 살아가시기를 기도합니다";
 
       /** Always read latest overrides — closure can be stale across await upsert. */
       const persistLocalEntry = (
@@ -1408,13 +1524,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
         pending?: { baseUpdatedAt: string | null } | "clear",
       ) => {
         const snap = getSnapshot().overrides;
+        const saved = cloudEntry ?? entry;
+        const resolvedEarn =
+          earnsLightFromCreatedAt(saved.createdAt, date) ?? earnsLight;
         const prevNoLight = snap.noLightKeys ?? [];
-        const nextNoLight = earnsLight
+        const nextNoLight = resolvedEarn
           ? prevNoLight.filter((k) => k !== key)
           : prevNoLight.includes(key)
             ? prevNoLight
             : [...prevNoLight, key];
-        const saved = cloudEntry ?? entry;
         const pendingSync = { ...(snap.pendingSync ?? {}) };
         if (pending === "clear") {
           delete pendingSync[key];
@@ -1433,7 +1551,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ...(snap.completions ?? []).filter(
               (c) => !(c.userId === sessionUserId && c.date === date),
             ),
-            { userId: sessionUserId, date, completed: true, earnsLight },
+            {
+              userId: sessionUserId,
+              date,
+              completed: true,
+              earnsLight: resolvedEarn,
+            },
           ],
           noLightKeys: nextNoLight,
           pendingSync,
@@ -1446,9 +1569,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const existingLocal = (snapBefore.reflections ?? []).find(
           (r) => r.userId === sessionUserId && r.date === date,
         );
-        const remoteKnown = remoteQt.myEntries.find(
-          (r) => r.userId === sessionUserId && r.date === date,
-        );
+        const remoteKnown = remoteKnownForEarn;
         // Preserve original base across retries; new rows use null.
         const baseUpdatedAt: string | null =
           existingPending?.baseUpdatedAt !== undefined
@@ -1508,6 +1629,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         if (res.ok) {
           persistLocalEntry(res.data, "clear");
+          const cloudEarn =
+            earnsLightFromCreatedAt(res.data.createdAt, date) ?? earnsLight;
           setRemoteQt((prev) => {
             const myEntries = [
               ...prev.myEntries.filter(
@@ -1518,6 +1641,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
             return {
               ...prev,
               myEntries,
+              presence: [
+                ...prev.presence.filter(
+                  (c) => !(c.userId === sessionUserId && c.date === date),
+                ),
+                {
+                  userId: sessionUserId,
+                  date,
+                  completed: true,
+                  earnsLight: cloudEarn,
+                },
+              ],
               loadedFor: sessionUserId,
             };
           });
@@ -1529,7 +1663,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 "저장했어요. 이 기기 저장 공간이 부족해 다시 들어오면 클라우드에서 불러와요.",
             };
           }
-          return { ok: true, message: successMessage };
+          // Prefer cloud-resolved toast after first insert (created_at known).
+          const cloudMessage =
+            !wasComplete && !cloudEarn
+              ? "지난 큐티를 저장했어요. 빛은 모이지 않아요."
+              : "오늘도 주님의 말씀 안에서 살아가시기를 기도합니다";
+          return { ok: true, message: cloudMessage };
         }
 
         if (res.conflict) {
@@ -1542,6 +1681,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   (r) => !(r.userId === sessionUserId && r.date === date),
                 ),
                 res.remote!,
+              ],
+              presence: [
+                ...prev.presence.filter(
+                  (c) => !(c.userId === sessionUserId && c.date === date),
+                ),
+                presenceFromEntry(res.remote!),
               ],
               loadedFor: sessionUserId,
             }));

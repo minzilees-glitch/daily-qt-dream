@@ -24,6 +24,49 @@ export function todaySeoul(): string {
   return formatYmd(year, month, day);
 }
 
+/** Asia/Seoul civil YYYY-MM-DD for an absolute instant (ISO string or Date). */
+export function seoulYmdFromInstant(instant: string | Date): string {
+  const d = typeof instant === "string" ? new Date(instant) : instant;
+  const { year, month, day } = partsInSeoul(
+    Number.isNaN(d.getTime()) ? new Date() : d,
+  );
+  return formatYmd(year, month, day);
+}
+
+/**
+ * Light earned when the row was first created on the QT calendar day (KST).
+ * `null` when `createdAt` is missing (local draft / pre-hydrate).
+ */
+export function earnsLightFromCreatedAt(
+  createdAt: string | null | undefined,
+  entryDate: string,
+): boolean | null {
+  if (!createdAt) return null;
+  const d = new Date(createdAt);
+  if (Number.isNaN(d.getTime())) return null;
+  return seoulYmdFromInstant(d) === entryDate;
+}
+
+/**
+ * Resolve earn flag on save: cloud `created_at` wins; else sticky local;
+ * else first completion = same Seoul day.
+ */
+export function resolveEarnsLightOnSave(opts: {
+  entryDate: string;
+  wasComplete: boolean;
+  previouslyNoLight: boolean;
+  cloudCreatedAt?: string | null;
+  today?: string;
+}): boolean {
+  const fromCloud = earnsLightFromCreatedAt(
+    opts.cloudCreatedAt,
+    opts.entryDate,
+  );
+  if (fromCloud !== null) return fromCloud;
+  if (opts.wasComplete) return !opts.previouslyNoLight;
+  return opts.entryDate === (opts.today ?? todaySeoul());
+}
+
 export function formatYmd(year: number, month: number, day: number): string {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
