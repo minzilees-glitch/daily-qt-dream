@@ -49,6 +49,7 @@ import {
 import {
   applyCommunityVerification,
   ensureKakaoProfile,
+  fetchAssignedMemberProfiles,
   fetchDisplayName,
   fetchGroupMemberProfiles,
   fetchProfileGroupId,
@@ -670,7 +671,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [remoteTick, setRemoteTick] = useState(0);
   const [authBootstrapped, setAuthBootstrapped] = useState(!supabaseEnabled);
   const [authProfile, setAuthProfile] = useState<ProfileRow | null>(null);
-  /** Same-순 members from Postgres (replaces mock u-00N for light totals). */
+  /**
+   * Cloud roster from Postgres (replaces mock u-00N for light totals).
+   * Members: same 순. Admins: all assigned 순 (for 「유저별 빛」).
+   */
   const [remoteGroupRoster, setRemoteGroupRoster] = useState<ProfileRow[]>([]);
   const [communityStatus, setCommunityStatus] =
     useState<CommunityStatus>("pending");
@@ -923,6 +927,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       // DQ-693 scaffold: hydrate 순 from profiles.group_id (roster file still pending).
+      // Admins need every 순's Kakao UUIDs so 「유저별 빛」 can count all users
+      // (get_qt_presence already returns all rows when public.is_admin()).
       const group = await fetchProfileGroupId(sessionUserId);
       if (!cancelled && group.ok && group.data) {
         const userGroupMap = {
@@ -932,11 +938,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
           userGroupMap[sessionUserId] = group.data;
           writeOverrides({ ...getSnapshot().overrides, userGroupMap });
         }
+      }
+
+      let rosterOk = false;
+      if (authProfile?.role === "admin") {
+        const all = await fetchAssignedMemberProfiles();
+        if (!cancelled && all.ok) {
+          setRemoteGroupRoster(all.data);
+          rosterOk = true;
+        }
+      }
+      if (!rosterOk && group.ok && group.data) {
         const roster = await fetchGroupMemberProfiles(group.data);
         if (!cancelled && roster.ok) {
           setRemoteGroupRoster(roster.data);
+          rosterOk = true;
         }
-      } else if (!cancelled) {
+      }
+      if (!cancelled && !rosterOk) {
         setRemoteGroupRoster([]);
       }
       setRemoteTick((t) => t + 1);
@@ -944,7 +963,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [supabaseEnabled, sessionUserId]);
+  }, [supabaseEnabled, sessionUserId, authProfile?.role]);
 
   /** Retry pending cloud upserts when the network returns (no full remount needed). */
   useEffect(() => {

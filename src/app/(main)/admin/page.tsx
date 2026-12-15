@@ -22,6 +22,7 @@ import {
 import { DARAKBANGS } from "@/lib/community/darakbang-roster";
 import {
   adminAssignProfileToGroup,
+  fetchAssignedMemberProfiles,
   fetchPlacementQueueProfiles,
   fetchVerifiedLegalNames,
   type ProfileRow,
@@ -81,19 +82,80 @@ export default function AdminPage() {
     () => new Set(),
   );
   const [openSuns, setOpenSuns] = useState<Set<string>>(() => new Set());
+  /** All 순-assigned cloud profiles for 「유저별 빛」 (not just admin's own 순). */
+  const [assignedProfiles, setAssignedProfiles] = useState<ProfileRow[] | null>(
+    null,
+  );
+  const [assignedLoading, setAssignedLoading] = useState(false);
+  const [assignedError, setAssignedError] = useState<string | null>(null);
+
+  const loadAssignedProfiles = useCallback(async () => {
+    if (!supabaseEnabled) {
+      setAssignedProfiles(null);
+      setAssignedError(null);
+      return;
+    }
+    setAssignedLoading(true);
+    setAssignedError(null);
+    const res = await fetchAssignedMemberProfiles();
+    setAssignedLoading(false);
+    if (!res.ok) {
+      setAssignedProfiles(null);
+      setAssignedError(res.error);
+      return;
+    }
+    setAssignedProfiles(res.data);
+  }, [supabaseEnabled]);
+
+  useEffect(() => {
+    if (tab !== "users") return;
+    void loadAssignedProfiles();
+  }, [tab, loadAssignedProfiles]);
 
   const lightRows = useMemo(() => {
     const set = buildCompletionSet(completions);
     const lightSet = buildLightSet(completions);
-    const raw = users.map((u) => {
-      const month = userMonthStats(u.id, ym, set, lightSet);
+
+    type LightSource = {
+      userId: string;
+      name: string;
+      groupId: string;
+      isLeader: boolean;
+    };
+
+    const sources: LightSource[] =
+      assignedProfiles && assignedProfiles.length > 0
+        ? assignedProfiles.map((p) => {
+            const groupId = p.group_id ?? "";
+            const isLeader =
+              p.role === "leader" ||
+              groups.find((g) => g.id === groupId)?.leaderId === p.id;
+            return {
+              userId: p.id,
+              name:
+                p.legal_name?.trim() ||
+                p.display_name?.trim() ||
+                "이름 없음",
+              groupId,
+              isLeader,
+            };
+          })
+        : users.map((u) => ({
+            userId: u.id,
+            name: u.name,
+            groupId: u.groupId,
+            isLeader: !!u.isLeader,
+          }));
+
+    const raw = sources.map((u) => {
+      const month = userMonthStats(u.userId, ym, set, lightSet);
       return {
-        userId: u.id,
+        userId: u.userId,
         name: u.name,
         groupName: groups.find((g) => g.id === u.groupId)?.name ?? "-",
-        isLeader: !!u.isLeader,
+        isLeader: u.isLeader,
         monthLights: month.lights,
-        allLights: userTermLights(u.id, lightSet),
+        allLights: userTermLights(u.userId, lightSet),
         rank: 0,
       } satisfies UserLightRow;
     });
@@ -114,7 +176,7 @@ export default function AdminPage() {
       row.rank = lastRank;
     });
     return raw;
-  }, [users, groups, completions, ym]);
+  }, [users, groups, completions, ym, assignedProfiles]);
 
   const filteredLightRows = useMemo(() => {
     const q = userQuery.trim();
@@ -579,8 +641,18 @@ export default function AdminPage() {
             </div>
             <p className="mb-3 type-caption text-text-secondary">
               선택 월의 빛과 {TERM_14_LABEL} 전체 누적을 함께 봅니다. 순위는 해당
-              월 빛 기준입니다.
+              월 빛 기준입니다. 모든 순의 가입 유저를 표시합니다.
             </p>
+            {assignedLoading ? (
+              <p className="mb-3 type-caption text-text-secondary">
+                전체 순 유저를 불러오는 중…
+              </p>
+            ) : null}
+            {assignedError ? (
+              <p className="mb-3 type-caption font-semibold text-red-600">
+                전체 유저 목록을 못 불러왔어요: {assignedError}
+              </p>
+            ) : null}
             <input
               value={userQuery}
               onChange={(e) => setUserQuery(e.target.value)}
