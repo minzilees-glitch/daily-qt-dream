@@ -43,6 +43,11 @@ export interface QtEntry {
   decisionObedience: string;
   prayer: string;
   updatedAt: string;
+  /**
+   * Cloud insert time (`qt_entries.created_at`). Unchanged on edit.
+   * Light when Seoul civil date of this instant equals `date`.
+   */
+  createdAt?: string;
 }
 
 /** @deprecated Use QtEntry — alias kept for gradual rename in UI. */

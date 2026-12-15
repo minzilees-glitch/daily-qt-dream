@@ -1,4 +1,5 @@
 import type { QtCompletion, QtEntry, QtEntryFields } from "@/types";
+import { earnsLightFromCreatedAt } from "@/lib/dates";
 import { getAuthSession } from "@/lib/supabase/auth";
 import { getSupabaseBrowser, isSupabaseConfigured } from "@/lib/supabase/client";
 
@@ -10,9 +11,9 @@ export type QtRepoResult<T> =
 export type QtPresenceScope = "group" | "own";
 
 const ENTRY_SELECT_FULL =
-  "user_id, entry_date, meditation, verse, decision_obedience, prayer, updated_at" as const;
+  "user_id, entry_date, meditation, verse, decision_obedience, prayer, created_at, updated_at" as const;
 const ENTRY_SELECT_LEGACY =
-  "user_id, entry_date, meditation, verse, prayer, updated_at" as const;
+  "user_id, entry_date, meditation, verse, prayer, created_at, updated_at" as const;
 
 /**
  * Prod may lag migration `20261104_qt_decision_obedience.sql`.
@@ -40,6 +41,7 @@ type EntryRow = {
   verse: string;
   decision_obedience?: string | null;
   prayer: string;
+  created_at?: string | null;
   updated_at: string;
 };
 
@@ -52,7 +54,33 @@ function mapEntry(row: EntryRow): QtEntry {
     decisionObedience: row.decision_obedience ?? "",
     prayer: row.prayer ?? "",
     updatedAt: row.updated_at,
+    ...(row.created_at ? { createdAt: row.created_at } : {}),
   };
+}
+
+type PresenceRow = {
+  user_id: string;
+  entry_date: string;
+  created_at?: string | null;
+  earns_light?: boolean | null;
+};
+
+function mapPresenceRows(rows: PresenceRow[]): QtCompletion[] {
+  return rows.map((r) => {
+    let earnsLight: boolean | undefined;
+    if (typeof r.earns_light === "boolean") {
+      earnsLight = r.earns_light;
+    } else {
+      const fromCreated = earnsLightFromCreatedAt(r.created_at, r.entry_date);
+      if (fromCreated !== null) earnsLight = fromCreated;
+    }
+    return {
+      userId: r.user_id,
+      date: r.entry_date,
+      completed: true,
+      ...(typeof earnsLight === "boolean" ? { earnsLight } : {}),
+    };
+  });
 }
 
 /** Full QT text for one user (owner). */
@@ -127,21 +155,12 @@ export async function fetchQtPresence(): Promise<
   const sb = getSupabaseBrowser();
   if (!sb) return { ok: false, error: "Supabase not configured" };
 
-  const mapPresence = (
-    rows: { user_id: string; entry_date: string }[],
-  ): QtCompletion[] =>
-    rows.map((r) => ({
-      userId: r.user_id,
-      date: r.entry_date,
-      completed: true,
-    }));
-
   const viaRpc = await sb.rpc("get_qt_presence");
   if (!viaRpc.error) {
     return {
       ok: true,
       scope: "group",
-      data: mapPresence(viaRpc.data ?? []),
+      data: mapPresenceRows((viaRpc.data ?? []) as PresenceRow[]),
     };
   }
 
@@ -157,27 +176,40 @@ export async function fetchQtPresence(): Promise<
     const ownId = session.user.id;
     const viaTable = await sb
       .from("qt_entries")
-      .select("user_id, entry_date")
+      .select("user_id, entry_date, created_at")
       .eq("user_id", ownId);
 
     if (!viaTable.error) {
       return {
         ok: true,
         scope: "own",
-        data: mapPresence(viaTable.data ?? []),
+        data: mapPresenceRows((viaTable.data ?? []) as PresenceRow[]),
       };
     }
 
     const viaView = await sb
       .from("qt_entry_presence")
-      .select("user_id, entry_date")
+      .select("user_id, entry_date, created_at, earns_light")
       .eq("user_id", ownId);
 
     if (!viaView.error) {
       return {
         ok: true,
         scope: "own",
-        data: mapPresence(viaView.data ?? []),
+        data: mapPresenceRows((viaView.data ?? []) as PresenceRow[]),
+      };
+    }
+
+    // Older view without earns_light / created_at — degrade gracefully.
+    const viaViewLegacy = await sb
+      .from("qt_entry_presence")
+      .select("user_id, entry_date")
+      .eq("user_id", ownId);
+    if (!viaViewLegacy.error) {
+      return {
+        ok: true,
+        scope: "own",
+        data: mapPresenceRows((viaViewLegacy.data ?? []) as PresenceRow[]),
       };
     }
 
@@ -189,19 +221,30 @@ export async function fetchQtPresence(): Promise<
 
   const viaView = await sb
     .from("qt_entry_presence")
-    .select("user_id, entry_date");
+    .select("user_id, entry_date, created_at, earns_light");
 
   if (!viaView.error) {
     return {
       ok: true,
       scope: "own",
-      data: mapPresence(viaView.data ?? []),
+      data: mapPresenceRows((viaView.data ?? []) as PresenceRow[]),
+    };
+  }
+
+  const viaViewLegacy = await sb
+    .from("qt_entry_presence")
+    .select("user_id, entry_date");
+  if (!viaViewLegacy.error) {
+    return {
+      ok: true,
+      scope: "own",
+      data: mapPresenceRows((viaViewLegacy.data ?? []) as PresenceRow[]),
     };
   }
 
   const viaTable = await sb
     .from("qt_entries")
-    .select("user_id, entry_date");
+    .select("user_id, entry_date, created_at");
 
   if (viaTable.error) {
     return {
@@ -212,7 +255,7 @@ export async function fetchQtPresence(): Promise<
   return {
     ok: true,
     scope: "own",
-    data: mapPresence(viaTable.data ?? []),
+    data: mapPresenceRows((viaTable.data ?? []) as PresenceRow[]),
   };
 }
 

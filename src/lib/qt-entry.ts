@@ -78,5 +78,6 @@ export function normalizeEntry(
     decisionObedience: raw.decisionObedience ?? "",
     prayer: raw.prayer ?? "",
     updatedAt: raw.updatedAt ?? new Date().toISOString(),
+    ...(raw.createdAt ? { createdAt: raw.createdAt } : {}),
   };
 }
