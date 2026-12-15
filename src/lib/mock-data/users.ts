@@ -9,11 +9,12 @@ import { SUN_ROSTERS } from "./sun-roster";
  *
  * Retired mock seq slots (removed from roster, not renumbered):
  * - 26 = former 염호성 (오요섭 순)
+ * - 54 = former 연도의 (임인택 순)
  * - 56 = former 최유진 (임인택 순)
  * Skip so later u-xxx / leaderId stay stable. Prod seed ids for the same
- * people were u-024 / u-053 (see 20261117_sun_roster_seed.sql + remove SQL).
+ * people were u-024 / u-051 / u-053 (see 20261117_sun_roster_seed.sql + remove SQL).
  */
-const RETIRED_MOCK_SEQ = new Set([26, 56]);
+const RETIRED_MOCK_SEQ = new Set([26, 54, 56]);
 
 export function buildUsers(groups: Group[]): User[] {
   const users: User[] = [];

@@ -271,7 +271,6 @@ export const DARAKBANGS: Darakbang[] = [
         "이혜준",
         "김형오",
         "최정훈",
-        "연도의",
         "임인택",
         "김기현",
         "장용섭",
