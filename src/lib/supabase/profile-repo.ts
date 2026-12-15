@@ -121,9 +121,32 @@ export async function updateShareTextLayout(
   return { ok: true, data: next };
 }
 
+const PROFILE_SELECT_FULL =
+  "id, display_name, group_id, role, avatar_url, legal_name, community_status, created_at, updated_at" as const;
+
+type LeanProfileRow = {
+  id: string;
+  display_name: string;
+  group_id: string | null;
+  role: ProfileRow["role"];
+  avatar_url: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+function mapLeanProfiles(rows: LeanProfileRow[]): ProfileRow[] {
+  return rows.map((row) => ({
+    ...row,
+    legal_name: null,
+    community_status: row.group_id ? "verified" : "pending",
+    share_text_layout: "titled" as const,
+  })) as ProfileRow[];
+}
+
 /**
  * Same-순 roster from Postgres `profiles` (Kakao UUIDs).
  * RLS (`profiles_select_same_group`) should scope to the signed-in user's group.
+ * Admins also pass `profiles_select_admin` for any single group.
  */
 export async function fetchGroupMemberProfiles(
   groupId: string,
@@ -133,12 +156,9 @@ export async function fetchGroupMemberProfiles(
   const gid = groupId.trim();
   if (!gid) return { ok: true, data: [] };
 
-  const selectFull =
-    "id, display_name, group_id, role, avatar_url, legal_name, community_status, created_at, updated_at" as const;
-
   const first = await sb
     .from("profiles")
-    .select(selectFull)
+    .select(PROFILE_SELECT_FULL)
     .eq("group_id", gid);
   if (!first.error) {
     return { ok: true, data: (first.data ?? []) as ProfileRow[] };
@@ -149,23 +169,44 @@ export async function fetchGroupMemberProfiles(
       .select("id, display_name, group_id, role, avatar_url, created_at, updated_at")
       .eq("group_id", gid);
     if (second.error) return { ok: false, error: second.error.message };
-    type LeanRow = {
-      id: string;
-      display_name: string;
-      group_id: string | null;
-      role: ProfileRow["role"];
-      avatar_url: string | null;
-      created_at: string;
-      updated_at: string;
-    };
     return {
       ok: true,
-      data: ((second.data ?? []) as LeanRow[]).map((row) => ({
-        ...row,
-        legal_name: null,
-        community_status: row.group_id ? "verified" : "pending",
-        share_text_layout: "titled" as const,
-      })) as ProfileRow[],
+      data: mapLeanProfiles((second.data ?? []) as LeanProfileRow[]),
+    };
+  }
+  return { ok: false, error: first.error.message };
+}
+
+/**
+ * All 순-assigned profiles (group_id set). For admin 「유저별 빛」 / full roster hydrate.
+ * Requires admin SELECT (`profiles_select_admin`); non-admins only see their own 순 via RLS.
+ */
+export async function fetchAssignedMemberProfiles(): Promise<
+  ProfileRepoResult<ProfileRow[]>
+> {
+  const sb = getSupabaseBrowser();
+  if (!sb) return { ok: false, error: "Supabase not configured" };
+
+  const first = await sb
+    .from("profiles")
+    .select(PROFILE_SELECT_FULL)
+    .not("group_id", "is", null)
+    .order("group_id", { ascending: true })
+    .order("display_name", { ascending: true });
+  if (!first.error) {
+    return { ok: true, data: (first.data ?? []) as ProfileRow[] };
+  }
+  if (/legal_name|community_status|42703|PGRST204/i.test(first.error.message)) {
+    const second = await sb
+      .from("profiles")
+      .select("id, display_name, group_id, role, avatar_url, created_at, updated_at")
+      .not("group_id", "is", null)
+      .order("group_id", { ascending: true })
+      .order("display_name", { ascending: true });
+    if (second.error) return { ok: false, error: second.error.message };
+    return {
+      ok: true,
+      data: mapLeanProfiles((second.data ?? []) as LeanProfileRow[]),
     };
   }
   return { ok: false, error: first.error.message };
